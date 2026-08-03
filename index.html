@@ -11,7 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2@1.8.4/dist/quagga.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 const firebaseConfig = {
   apiKey: "AIzaSyBOMK_FinLtkTqMwhB8pspbunTbvAl3Q2E",
   authDomain: "haushaltslager-97409.firebaseapp.com",
@@ -22,7 +22,8 @@ const firebaseConfig = {
 };
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
-window.fb = { db, doc, setDoc, getDoc };
+window.fb = { db, doc, onSnapshot, runTransaction };
+if (typeof window.onFirebaseReady === 'function') window.onFirebaseReady();
 </script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -65,6 +66,7 @@ background:#fff;border-bottom:1px solid var(--border)}
 .sync-toolbar{display:none;gap:6px;padding:6px 6px 8px;background:#fff;border-bottom:1px solid var(--border)}
 .sync-toolbar.unlocked{display:flex}
 .sync-toolbar button{flex:1 1 0;font-size:.85rem;padding:10px 4px;min-width:0}
+#sync-status{font-size:.8rem;font-weight:600;opacity:.9;cursor:pointer;white-space:nowrap}
 
 /* Search & Controls */
 .search-bar{padding:10px 12px;background:#fff}
@@ -174,7 +176,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 <body>
 
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.56</span> <span id="item-count"></span></h1>
+  <h1 style="font-size:1.1rem">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.60</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button style="margin:0;padding:6px 32px;background:#fff;color:var(--primary);border:none;border-radius:8px;display:flex;align-items:center" onclick="startScanner()"><svg width="36" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3h3M3 3v3M21 3h-3M21 3v3M3 21h3M3 21v-3M21 21h-3M21 21v-3"/><path stroke-width="2.5" d="M7 7v10M10 7v10M14 7v10M17 7v10"/></svg></button>
 </div>
 
@@ -188,8 +190,8 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 <input type="file" id="import-input" accept=".json" onchange="importJsonFile(event)">
 
 <div class="sync-toolbar" id="sync-toolbar">
-  <button class="btn-primary" onclick="cloudBackup()">☁️ Sichern</button>
-  <button class="btn-warn" onclick="cloudRestore()">☁️ Laden</button>
+  <button class="btn-primary" id="sync-toggle-btn" onclick="toggleAutoSync()">☁️ Sync</button>
+  <button class="btn-warn" onclick="syncNow()">🔄 Abgleichen</button>
   <button class="btn-outline" onclick="cloudSettings()">⚙️ Code</button>
 </div>
 
@@ -365,12 +367,32 @@ document.addEventListener('DOMContentLoaded', () => {
   loadFromLocalStorage();
   renderInventoryList();
   applySyncUnlock();
+  window.addEventListener('offline', () => { if (autoSyncActive()) setSyncStatus('error'); });
+  window.addEventListener('online', () => { if (autoSyncActive()) pushToCloud(); });
 });
+
+/* ── Aktive Eintraege (ohne Loeschmarkierungen) ── */
+function activeItems(list) {
+  return (list || inventory).filter(i => i && !i.deletedAt);
+}
+
+/* ── Soft-Delete: Eintrag als geloescht markieren statt entfernen.
+   Nur so erfaehrt ein anderes Geraet von der Loeschung; ein hart
+   entfernter Eintrag wuerde beim naechsten Abgleich zurueckkehren. ── */
+function markDeleted(id) {
+  const item = inventory.find(i => i.id === id);
+  if (!item) return false;
+  const now = new Date().toISOString();
+  item.deletedAt = now;
+  item.updatedAt = now;
+  return true;
+}
 
 /* ── LocalStorage ── */
 function saveToLocalStorage() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(inventory)); }
   catch(e) { console.warn('LocalStorage save failed', e); }
+  scheduleSync();
 }
 
 function loadFromLocalStorage() {
@@ -440,7 +462,7 @@ function formatDate(ds) {
 
 /* ── Filter & Sort ── */
 function filterInventory() {
-  let items = [...inventory];
+  let items = activeItems();
   const raw = document.getElementById('search-input').value.trim();
   const SCAN_PREFIX = '📷 ';
   if (raw.startsWith(SCAN_PREFIX)) {
@@ -677,7 +699,7 @@ function quickQty(id, delta) {
   const newQty = item.quantity + delta;
   if (newQty <= 0) {
     if (!confirm(`"${item.name}" entfernen (Menge = 0)?`)) return;
-    inventory = inventory.filter(i => i.id !== id);
+    markDeleted(id);
     saveToLocalStorage();
     renderInventoryList();
     toast('Artikel entfernt', 'info');
@@ -694,7 +716,7 @@ function updateQuantity(id, newQty) {
   if (!item) return;
   if (newQty <= 0) {
     if (!confirm(`"${item.name}" entfernen (Menge = 0)?`)) return;
-    inventory = inventory.filter(i => i.id !== id);
+    markDeleted(id);
     saveToLocalStorage();
     renderInventoryList();
     toast('Artikel entfernt', 'info');
@@ -719,7 +741,7 @@ function deleteProduct(id) {
   const item = inventory.find(i => i.id === id);
   if (!item) return;
   if (!confirm(`"${item.name}" wirklich loeschen?`)) return;
-  inventory = inventory.filter(i => i.id !== id);
+  markDeleted(id);
   saveToLocalStorage();
   renderInventoryList();
   toast('Produkt geloescht', 'info');
@@ -755,7 +777,6 @@ async function lookupBarcode() {
   if (result) {
     if (result.name) document.getElementById('f-name').value = result.name;
     if (result.brand) document.getElementById('f-brand').value = result.brand;
-    if (result.category) document.getElementById('f-category').value = result.category;
     if (result.image) {
       document.getElementById('f-image').value = result.image;
       document.getElementById('f-image-preview').src = result.image;
@@ -866,7 +887,7 @@ function handleSearchScanned(code) {
   input.value = '📷 ' + code;
   toggleSearchClear();
   renderInventoryList();
-  const matches = inventory.filter(i => (i.barcode||'') === code);
+  const matches = activeItems().filter(i => (i.barcode||'') === code);
   if (matches.length === 0) {
     toast(`Barcode ${code} nicht im Lager`, 'info');
   } else {
@@ -875,7 +896,7 @@ function handleSearchScanned(code) {
 }
 
 async function handleScannedBarcode(barcode) {
-  const existing = inventory.find(i => i.barcode === barcode);
+  const existing = activeItems().find(i => i.barcode === barcode);
   if (existing) {
     duplicateBarcode = barcode;
     duplicateExistingId = existing.id;
@@ -921,26 +942,32 @@ async function dupAction(action) {
 
 /* ── Export / Import ── */
 function clearAll() {
-  if (inventory.length === 0) { toast('Keine Daten vorhanden', 'info'); return; }
-  if (!confirm(`Alle ${inventory.length} Eintraege unwiderruflich loeschen?`)) return;
-  inventory = [];
+  const active = activeItems();
+  if (active.length === 0) { toast('Keine Daten vorhanden', 'info'); return; }
+  const warn = autoSyncActive()
+    ? `\n\nACHTUNG: Cloud-Sync ist aktiv - die Loeschung wird auf alle Geraete uebertragen.`
+    : '';
+  if (!confirm(`Alle ${active.length} Eintraege unwiderruflich loeschen?${warn}`)) return;
+  active.forEach(i => markDeleted(i.id));
   saveToLocalStorage();
   renderInventoryList();
   toast('Alle Eintraege geloescht', 'info');
 }
 
 function exportJson() {
-  if (inventory.length === 0) { toast('Keine Daten zum Exportieren', 'error'); return; }
-  const blob = new Blob([JSON.stringify(inventory, null, 2)], {type:'application/json'});
+  const active = activeItems();
+  if (active.length === 0) { toast('Keine Daten zum Exportieren', 'error'); return; }
+  const blob = new Blob([JSON.stringify(active, null, 2)], {type:'application/json'});
   downloadBlob(blob, `lager_${dateStamp()}.json`);
   toast('JSON exportiert', 'success');
 }
 
 function exportCsv() {
-  if (inventory.length === 0) { toast('Keine Daten zum Exportieren', 'error'); return; }
+  const active = activeItems();
+  if (active.length === 0) { toast('Keine Daten zum Exportieren', 'error'); return; }
   const headers = ['Produktname','Marke','Menge','Einheit',
     'Haltbarkeitsdatum','Lagerort','Notiz','Erfasst am','Geaendert am'];
-  const rows = inventory.map(i => [
+  const rows = active.map(i => [
     i.name, i.brand, i.quantity, i.unit,
     i.expiry, i.location, i.note, i.createdAt, i.updatedAt
   ].map(v => `"${String(v||'').replace(/"/g,'""')}"`).join(';'));
@@ -953,7 +980,7 @@ function exportCsv() {
 function importJsonFile(event) {
   const file = event.target.files[0];
   if (!file) return;
-  if (!confirm(`"${file.name}" importieren? Vorhandene Eintraege mit gleicher ID werden ueberschrieben.`)) { event.target.value = ''; return; }
+  if (!confirm(`"${file.name}" importieren? Vorhandene Eintraege mit gleicher ID werden ueberschrieben.\nBei aktivem Cloud-Sync gilt der Import als neuester Stand und wird auf alle Geraete uebertragen.`)) { event.target.value = ''; return; }
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
@@ -961,10 +988,14 @@ function importJsonFile(event) {
       if (!Array.isArray(data)) throw new Error('Ungueltig');
       const valid = data.filter(d => d && d.name);
       if (valid.length === 0) throw new Error('Keine gueltige Eintraege');
+      // Import ist eine bewusste Nutzeraktion und soll beim Abgleich gewinnen:
+      // updatedAt auf jetzt setzen, evtl. vorhandene Loeschmarkierung aufheben.
+      const importedAt = new Date().toISOString();
       valid.forEach(d => {
         if (!d.id) d.id = genId();
-        if (!d.createdAt) d.createdAt = new Date().toISOString();
-        if (!d.updatedAt) d.updatedAt = new Date().toISOString();
+        if (!d.createdAt) d.createdAt = importedAt;
+        delete d.deletedAt;
+        d.updatedAt = importedAt;
       });
       const existingIds = new Set(inventory.map(i => i.id));
       let added = 0, updated = 0;
@@ -996,8 +1027,11 @@ function downloadBlob(blob, filename) {
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 100);
 }
 
+/* Datum + Uhrzeit im Dateinamen: mehrere Exporte am selben Tag - etwa von
+   mehreren Geraeten - bleiben so unterscheidbar. Lokalzeit, nicht UTC. */
 function dateStamp() {
-  return new Date().toISOString().slice(0,10).replace(/-/g,'');
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 function toggleView() {
@@ -1021,6 +1055,7 @@ function tapVersion() {
     versionTaps = 0;
     if (localStorage.getItem(SYNC_UNLOCK_KEY) === '1') {
       if (confirm('Cloud-Sync ist aktiv. Deaktivieren?')) {
+        stopAutoSync();
         localStorage.removeItem(SYNC_UNLOCK_KEY);
         document.getElementById('sync-toolbar').classList.remove('unlocked');
         toast('Cloud-Sync deaktiviert', 'info');
@@ -1050,10 +1085,25 @@ function checkUnlockCode() {
 }
 
 function applySyncUnlock() {
-  if (localStorage.getItem(SYNC_UNLOCK_KEY) === '1') {
-    document.getElementById('sync-toolbar').classList.add('unlocked');
+  if (localStorage.getItem(SYNC_UNLOCK_KEY) !== '1') return;
+  document.getElementById('sync-toolbar').classList.add('unlocked');
+  updateSyncToggleBtn();
+  if (localStorage.getItem(AUTO_SYNC_KEY) === '1' &&
+      localStorage.getItem(HOUSEHOLD_CODE_KEY)) {
+    startAutoSync(true);
   }
 }
+
+// Das Firebase-Modul laedt asynchron; falls es erst nach dem Seitenaufbau
+// bereitsteht, wird der Sync von hier aus nachgezogen.
+window.onFirebaseReady = function() {
+  if (localStorage.getItem(SYNC_UNLOCK_KEY) === '1' &&
+      localStorage.getItem(AUTO_SYNC_KEY) === '1' &&
+      localStorage.getItem(HOUSEHOLD_CODE_KEY) &&
+      !autoSyncActive()) {
+    startAutoSync(true);
+  }
+};
 
 function normalizeCode(raw) {
   return (raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
@@ -1072,50 +1122,242 @@ function getHouseholdCode(forcePrompt) {
 }
 
 function cloudSettings() {
-  const current = localStorage.getItem(HOUSEHOLD_CODE_KEY) || '(noch nicht gesetzt)';
-  alert('Aktueller Haushalts-Code: ' + current);
-  getHouseholdCode(true);
-}
-
-async function cloudBackup() {
-  if (!window.fb) { toast('Cloud noch nicht bereit, kurz warten', 'error'); return; }
-  const code = getHouseholdCode();
-  if (!code) return;
-  if (inventory.length === 0 && !confirm('Inventar ist leer - trotzdem sichern (ueberschreibt Cloud)?')) return;
-  toast('Sichere...', 'info');
-  try {
-    const { db, doc, setDoc } = window.fb;
-    await setDoc(doc(db, 'haushalte', code), {
-      items: inventory,
-      updatedAt: new Date().toISOString(),
-      count: inventory.length
-    });
-    toast(`${inventory.length} Eintraege gesichert`, 'success');
-  } catch(e) {
-    toast('Sicherung fehlgeschlagen: ' + e.message, 'error');
+  const before = localStorage.getItem(HOUSEHOLD_CODE_KEY) || '';
+  alert('Aktueller Haushalts-Code: ' + (before || '(noch nicht gesetzt)'));
+  const after = getHouseholdCode(true);
+  if (after && after !== before && autoSyncActive()) {
+    // Anderer Code = anderes Cloud-Dokument: Abo neu aufsetzen.
+    stopAutoSync(true);
+    startAutoSync();
+    toast('Sync auf Code "' + after + '" umgestellt', 'info');
   }
 }
 
-async function cloudRestore() {
-  if (!window.fb) { toast('Cloud noch nicht bereit, kurz warten', 'error'); return; }
-  const code = getHouseholdCode();
-  if (!code) return;
-  toast('Lade...', 'info');
-  try {
-    const { db, doc, getDoc } = window.fb;
-    const snap = await getDoc(doc(db, 'haushalte', code));
-    if (!snap.exists()) { toast(`Kein Backup fuer "${code}"`, 'error'); return; }
-    const data = snap.data();
-    const items = data.items || [];
-    const stamp = data.updatedAt ? new Date(data.updatedAt).toLocaleString('de-DE') : '';
-    if (!confirm(`${items.length} Eintraege aus Cloud laden (${stamp})?\nLokale Daten werden ersetzt.`)) return;
-    inventory = items;
+/* ══════════════════════════════════════════════════════════════
+   Auto-Sync
+   Firestore-Dokument haushalte/{code} haelt das gesamte Inventar.
+   Kein Ueberschreiben mehr: beide Seiten werden pro Eintrag ueber
+   die id zusammengefuehrt, bei Konflikt gewinnt das juengere
+   updatedAt. Geloeschtes traegt eine Loeschmarkierung (deletedAt)
+   und wird erst nach TOMBSTONE_TTL_DAYS endgueltig entfernt.
+   ══════════════════════════════════════════════════════════════ */
+const AUTO_SYNC_KEY = 'sync_auto';
+const SYNC_DEBOUNCE_MS = 800;
+const TOMBSTONE_TTL_DAYS = 30;
+
+let syncUnsub = null;      // aktives onSnapshot-Abo (null = Sync aus)
+let syncTimer = null;      // Debounce fuer ausgehende Schreibvorgaenge
+let applyingRemote = false;// verhindert Echo: Remote-Stand -> Speichern -> Push
+let syncState = 'off';
+let syncDirty = false;
+let dupWarned = false;
+
+function autoSyncActive() { return !!syncUnsub; }
+
+/* Vergleichsschluessel ueber Bestand: id + Aenderungszeit je Eintrag.
+   Zwei Staende mit gleichem Schluessel sind inhaltlich identisch. */
+function inventoryFingerprint(items) {
+  return (items || []).filter(i => i && i.id)
+    .map(i => i.id + '@' + (i.updatedAt || ''))
+    .sort().join('|');
+}
+
+/* Zusammenfuehren pro Eintrag: bei gleicher id gewinnt das juengere updatedAt. */
+function mergeInventories(a, b) {
+  const map = new Map();
+  for (const it of [...(a || []), ...(b || [])]) {
+    if (!it || !it.id) continue;
+    const prev = map.get(it.id);
+    if (!prev || (it.updatedAt || '') > (prev.updatedAt || '')) map.set(it.id, it);
+  }
+  return [...map.values()];
+}
+
+/* Alte Loeschmarkierungen entfernen - bis dahin haben alle Geraete
+   die Loeschung laengst gesehen. */
+function purgeTombstones(items) {
+  const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
+  return items.filter(i => !i.deletedAt || i.deletedAt > cutoff);
+}
+
+function setSyncStatus(state) {
+  syncState = state;
+  const el = document.getElementById('sync-status');
+  if (!el) return;
+  const map = {
+    off:        ['', ''],
+    connecting: ['⏳', 'Verbinde...'],
+    sending:    ['⏳', 'Sende...'],
+    pending:    ['⏳', 'Aenderungen ausstehend'],
+    synced:     ['☁️', 'Synchron'],
+    error:      ['⚠️', 'Sync-Fehler - tippen zum Wiederholen']
+  };
+  const [icon, title] = map[state] || map.off;
+  el.textContent = icon;
+  el.title = title;
+}
+
+function inventoryStats(items) {
+  return activeItems(items).length;
+}
+
+/* Remote-Stand eingetroffen: zusammenfuehren, lokal uebernehmen,
+   und falls die Cloud danach nicht mehr aktuell ist, zurueckschreiben. */
+function applyRemote(remote) {
+  const merged = purgeTombstones(mergeInventories(inventory, remote));
+  const mergedFp = inventoryFingerprint(merged);
+  if (inventoryFingerprint(inventory) !== mergedFp) {
+    const before = inventoryStats(inventory);
+    applyingRemote = true;
+    inventory = merged;
     saveToLocalStorage();
+    applyingRemote = false;
     renderInventoryList();
-    toast(`${items.length} Eintraege geladen`, 'success');
-  } catch(e) {
-    toast('Laden fehlgeschlagen: ' + e.message, 'error');
+    const after = inventoryStats(inventory);
+    if (after !== before) {
+      toast(`Aktualisiert: ${after} Artikel (${after > before ? '+' : ''}${after - before})`, 'info');
+    }
+    if (!dupWarned) {
+      const dups = findDuplicates();
+      if (dups > 0) {
+        dupWarned = true;
+        toast(`${dups}x gleicher Barcode doppelt - bitte pruefen`, 'info');
+      }
+    }
   }
+  // Die Cloud kennt noch nicht alles, was wir haben -> hochschieben.
+  if (inventoryFingerprint(remote) !== mergedFp) scheduleSync();
+  else if (!syncDirty) setSyncStatus('synced');
+}
+
+function scheduleSync() {
+  if (!autoSyncActive() || applyingRemote) return;
+  syncDirty = true;
+  setSyncStatus('pending');
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(pushToCloud, SYNC_DEBOUNCE_MS);
+}
+
+/* Schreiben in einer Transaktion: der Remote-Stand wird innerhalb der
+   Transaktion gelesen und zusammengefuehrt, damit ein zeitgleicher
+   Schreibvorgang eines anderen Geraets nicht verlorengeht. */
+async function pushToCloud() {
+  if (!autoSyncActive() || !window.fb) return;
+  const code = localStorage.getItem(HOUSEHOLD_CODE_KEY);
+  if (!code) return;
+  clearTimeout(syncTimer);
+  setSyncStatus('sending');
+  try {
+    const { db, doc, runTransaction } = window.fb;
+    const ref = doc(db, 'haushalte', code);
+    const merged = await runTransaction(db, async tx => {
+      const snap = await tx.get(ref);
+      const remote = snap.exists() ? (snap.data().items || []) : [];
+      const m = purgeTombstones(mergeInventories(inventory, remote));
+      tx.set(ref, {
+        items: m,
+        updatedAt: new Date().toISOString(),
+        count: activeItems(m).length
+      });
+      return m;
+    });
+    if (inventoryFingerprint(merged) !== inventoryFingerprint(inventory)) {
+      applyingRemote = true;
+      inventory = merged;
+      saveToLocalStorage();
+      applyingRemote = false;
+      renderInventoryList();
+    }
+    syncDirty = false;
+    setSyncStatus('synced');
+  } catch(e) {
+    console.warn('Sync push failed', e);
+    setSyncStatus('error');
+  }
+}
+
+function syncNow() {
+  if (!autoSyncActive()) return;
+  pushToCloud();
+}
+
+function startAutoSync(silent) {
+  if (syncUnsub) return true;
+  if (!window.fb) { if (!silent) toast('Cloud noch nicht bereit, kurz warten', 'error'); return false; }
+  const code = localStorage.getItem(HOUSEHOLD_CODE_KEY);
+  if (!code) { if (!silent) toast('Erst Haushalts-Code setzen', 'error'); return false; }
+  setSyncStatus('connecting');
+  const { db, doc, onSnapshot } = window.fb;
+  syncUnsub = onSnapshot(doc(db, 'haushalte', code),
+    snap => {
+      const remote = snap.exists() ? (snap.data().items || []) : [];
+      applyRemote(remote);
+    },
+    err => {
+      console.warn('Sync listener error', err);
+      setSyncStatus('error');
+      if (!silent) toast('Sync-Fehler: ' + err.message, 'error');
+    }
+  );
+  localStorage.setItem(AUTO_SYNC_KEY, '1');
+  updateSyncToggleBtn();
+  scheduleSync();
+  return true;
+}
+
+function stopAutoSync(keepSetting) {
+  if (syncUnsub) { try { syncUnsub(); } catch(e) {} }
+  syncUnsub = null;
+  clearTimeout(syncTimer);
+  syncDirty = false;
+  if (!keepSetting) localStorage.removeItem(AUTO_SYNC_KEY);
+  setSyncStatus('off');
+  updateSyncToggleBtn();
+}
+
+function updateSyncToggleBtn() {
+  const btn = document.getElementById('sync-toggle-btn');
+  if (!btn) return;
+  const on = autoSyncActive();
+  btn.textContent = on ? '☁️ Sync AN' : '☁️ Sync AUS';
+  btn.className = on ? 'btn-success' : 'btn-outline';
+}
+
+function toggleAutoSync() {
+  if (autoSyncActive()) {
+    stopAutoSync();
+    toast('Auto-Sync aus - Aenderungen bleiben lokal', 'info');
+    return;
+  }
+  const code = getHouseholdCode();
+  if (!code) return;
+  // Beim ersten Einschalten werden lokaler und Cloud-Bestand vereinigt.
+  // Das kann Artikel zurueckbringen, die auf diesem Geraet schon weg sind.
+  if (!localStorage.getItem('sync_intro_done')) {
+    const n = activeItems().length;
+    if (!confirm(
+      `Auto-Sync einschalten?\n\n` +
+      `Alle Geraete mit dem Code "${code}" teilen sich ab sofort denselben Bestand. ` +
+      `Aenderungen werden automatisch uebertragen.\n\n` +
+      `Beim ersten Abgleich werden die ${n} Eintraege dieses Geraets mit dem Cloud-Bestand ` +
+      `zusammengefuehrt (nichts geht verloren, es koennen aber Doppelte entstehen).`
+    )) return;
+    localStorage.setItem('sync_intro_done', '1');
+  }
+  if (startAutoSync()) toast('Auto-Sync aktiv', 'success');
+}
+
+/* Nach dem Zusammenfuehren koennen Artikel doppelt sein, wenn sie auf
+   zwei Geraeten getrennt erfasst wurden (gleicher Barcode, andere id). */
+function findDuplicates() {
+  const byBarcode = new Map();
+  for (const i of activeItems()) {
+    if (!i.barcode) continue;
+    byBarcode.set(i.barcode, (byBarcode.get(i.barcode) || 0) + 1);
+  }
+  let n = 0;
+  byBarcode.forEach(c => { if (c > 1) n += c - 1; });
+  return n;
 }
 </script>
 </body>
