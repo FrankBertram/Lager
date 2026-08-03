@@ -209,6 +209,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
     <option value="expired14">❌ Abgelaufen (14 Tage)</option>
     <option value="nodate">❓ Ohne Datum</option>
     <option value="opened">📦 Angebrochen</option>
+    <option value="deleted">🗑️ Papierkorb (30 Tage)</option>
     <option value="loc-Vorratsschrank">🗄️ Vorratsschrank</option>
     <option value="loc-Kuehlschrank">🧊 Kuehlschrank</option>
     <option value="loc-Keller">🏚️ Keller</option>
@@ -402,6 +403,25 @@ function loadFromLocalStorage() {
   } catch(e) { console.warn('LocalStorage load failed', e); }
 }
 
+/* Zeitstempel, der garantiert juenger ist als alles bereits Bekannte.
+   Die Stempel kommen von den Geraeten, nicht vom Server: geht die Uhr
+   eines Geraets vor, wuerden dessen Aenderungen (auch Loeschungen) sonst
+   jede spaetere Wiederherstellung gewinnen. Fuer bewusste Nutzeraktionen
+   wie den Import darf das nicht passieren. */
+function winningStamp() {
+  let stamp = new Date().toISOString();
+  let newest = '';
+  for (const i of inventory) {
+    const t = i && i.updatedAt || '';
+    if (t > newest) newest = t;
+  }
+  if (newest >= stamp) {
+    const parsed = Date.parse(newest);
+    if (!isNaN(parsed)) stamp = new Date(parsed + 1000).toISOString();
+  }
+  return stamp;
+}
+
 /* ── ID ── */
 function genId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -462,6 +482,14 @@ function formatDate(ds) {
 
 /* ── Filter & Sort ── */
 function filterInventory() {
+  // Papierkorb: zeigt die Loeschmarkierungen, juengste Loeschung zuerst.
+  if (currentFilter === 'deleted') {
+    const q = document.getElementById('search-input').value.trim().toLowerCase();
+    return inventory
+      .filter(i => i && i.deletedAt)
+      .filter(i => !q || (i.name || '').toLowerCase().includes(q))
+      .sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || ''));
+  }
   let items = activeItems();
   const raw = document.getElementById('search-input').value.trim();
   const SCAN_PREFIX = '📷 ';
@@ -511,9 +539,33 @@ function filterInventory() {
 function renderInventoryList() {
   const list = document.getElementById('inventory-list');
   const items = filterInventory();
+  const trash = currentFilter === 'deleted';
   document.getElementById('item-count').textContent = `(${items.length})`;
   if (items.length === 0) {
-    list.innerHTML = '<div class="empty-state"><div class="icon">📦</div><p>Keine Produkte gefunden.</p></div>';
+    list.innerHTML = trash
+      ? '<div class="empty-state"><div class="icon">🗑️</div><p>Papierkorb ist leer.</p></div>'
+      : '<div class="empty-state"><div class="icon">📦</div><p>Keine Produkte gefunden.</p></div>';
+    return;
+  }
+  if (trash) {
+    list.innerHTML =
+      `<div style="padding:10px 4px 4px;display:flex;gap:8px;align-items:center">
+         <button class="btn-success btn-sm" style="flex:1" onclick="restoreAll()">↩️ Alle ${items.length} wiederherstellen</button>
+       </div>` +
+      items.map(item => `<div class="card no-date">
+        <div class="card-body">
+          <div class="card-info">
+            <div class="card-row1"><span class="card-name">${esc(item.name)}</span></div>
+            <div class="card-row2">
+              <span class="badge badge-muted">${esc(String(item.quantity))} ${esc(item.unit==='Stueck'?'Stk.':item.unit)}</span>
+              <span class="badge badge-danger">geloescht ${formatDate((item.deletedAt||'').slice(0,10))}</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn-success btn-sm" onclick="restoreItem('${item.id}')">↩️</button>
+        </div>
+      </div>`).join('');
     return;
   }
   const isCompact = currentView === 'compact';
@@ -734,6 +786,37 @@ function confirmQtyChange() {
     toast('Menge geaendert', 'success');
   }
   closeModal('qty-modal');
+}
+
+/* ── Wiederherstellen ──
+   Loeschmarkierung entfernen und den Zeitstempel hochsetzen, damit die
+   Wiederherstellung beim Abgleich gegen die Loeschung gewinnt - auch wenn
+   die Uhr des loeschenden Geraets vorgeht. */
+function restoreItem(id, silent) {
+  const item = inventory.find(i => i.id === id);
+  if (!item || !item.deletedAt) return false;
+  delete item.deletedAt;
+  item.updatedAt = winningStamp();
+  if (!silent) {
+    saveToLocalStorage();
+    renderInventoryList();
+    toast(`"${item.name}" wiederhergestellt`, 'success');
+  }
+  return true;
+}
+
+function restoreAll() {
+  const geloescht = inventory.filter(i => i && i.deletedAt);
+  if (geloescht.length === 0) { toast('Papierkorb ist leer', 'info'); return; }
+  if (!confirm(`${geloescht.length} geloeschte Eintraege wiederherstellen?`)) return;
+  // Alle mit demselben Stempel, damit keiner gegen einen anderen verliert.
+  const stamp = winningStamp();
+  geloescht.forEach(i => { delete i.deletedAt; i.updatedAt = stamp; });
+  saveToLocalStorage();
+  currentFilter = 'all';
+  document.getElementById('filter-select').value = 'all';
+  renderInventoryList();
+  toast(`${geloescht.length} Eintraege wiederhergestellt`, 'success');
 }
 
 /* ── Delete ── */
@@ -989,8 +1072,8 @@ function importJsonFile(event) {
       const valid = data.filter(d => d && d.name);
       if (valid.length === 0) throw new Error('Keine gueltige Eintraege');
       // Import ist eine bewusste Nutzeraktion und soll beim Abgleich gewinnen:
-      // updatedAt auf jetzt setzen, evtl. vorhandene Loeschmarkierung aufheben.
-      const importedAt = new Date().toISOString();
+      // updatedAt hochsetzen, evtl. vorhandene Loeschmarkierung aufheben.
+      const importedAt = winningStamp();
       valid.forEach(d => {
         if (!d.id) d.id = genId();
         if (!d.createdAt) d.createdAt = importedAt;
