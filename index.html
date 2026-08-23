@@ -191,7 +191,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 <body>
 
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.62</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.63</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
@@ -216,7 +216,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
     <option value="nodate">❓ Ohne Datum</option>
     <option value="opened">📦 Angebrochen</option>
     <option value="dupes">🔁 Doppelte finden</option>
-    <option value="deleted">🗑️ Papierkorb (30 Tage)</option>
+    <option value="deleted">🗑️ Papierkorb &amp; Verlauf</option>
     <option value="loc-Vorratsschrank">🗄️ Vorratsschrank</option>
     <option value="loc-Kuehlschrank">🧊 Kuehlschrank</option>
     <option value="loc-Keller">🏚️ Keller</option>
@@ -427,6 +427,22 @@ function activeItems(list) {
 /* ── Soft-Delete: Eintrag als geloescht markieren statt entfernen.
    Nur so erfaehrt ein anderes Geraet von der Loeschung; ein hart
    entfernter Eintrag wuerde beim naechsten Abgleich zurueckkehren. ── */
+/* ── Mengenverlauf ──
+   Jede Mengenaenderung wird am Artikel protokolliert, damit sie im
+   Papierkorb sichtbar und einzeln umkehrbar ist. Pro Artikel nur die
+   letzten HISTORY_MAX Eintraege und nur innerhalb der Aufbewahrungs-
+   frist - der komplette Bestand liegt in einem Firestore-Dokument,
+   ein unbegrenzter Verlauf wuerde es aufblaehen. */
+const HISTORY_MAX = 8;
+
+function recordQuantityChange(item, from, to, stamp) {
+  if (!item || from === to) return;
+  const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
+  const hist = (item.history || []).filter(h => h && h.at > cutoff);
+  hist.push({ at: stamp || new Date().toISOString(), from, to });
+  item.history = hist.slice(-HISTORY_MAX);
+}
+
 function markDeleted(id, stamp) {
   const item = inventory.find(i => i.id === id);
   if (!item) return false;
@@ -532,14 +548,6 @@ function formatDate(ds) {
 
 /* ── Filter & Sort ── */
 function filterInventory() {
-  // Papierkorb: zeigt die Loeschmarkierungen, juengste Loeschung zuerst.
-  if (currentFilter === 'deleted') {
-    const q = document.getElementById('search-input').value.trim().toLowerCase();
-    return inventory
-      .filter(i => i && i.deletedAt)
-      .filter(i => !q || (i.name || '').toLowerCase().includes(q))
-      .sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || ''));
-  }
   let items = activeItems();
   const raw = document.getElementById('search-input').value.trim();
   const SCAN_PREFIX = '📷 ';
@@ -593,34 +601,16 @@ function renderInventoryList() {
     renderDuplicates(list);
     return;
   }
-  const items = filterInventory();
-  const trash = currentFilter === 'deleted';
-  document.getElementById('item-count').textContent = `(${items.length})`;
-  if (items.length === 0) {
-    list.innerHTML = trash
-      ? '<div class="empty-state"><div class="icon">🗑️</div><p>Papierkorb ist leer.</p></div>'
-      : '<div class="empty-state"><div class="icon">📦</div><p>Keine Produkte gefunden.</p></div>';
+  if (currentFilter === 'deleted') {
+    const events = buildHistoryFeed(document.getElementById('search-input').value);
+    document.getElementById('item-count').textContent = `(${events.length})`;
+    renderHistory(list);
     return;
   }
-  if (trash) {
-    list.innerHTML =
-      `<div style="padding:10px 4px 4px;display:flex;gap:8px;align-items:center">
-         <button class="btn-success btn-sm" style="flex:1" onclick="restoreAll()">↩️ Alle ${items.length} wiederherstellen</button>
-       </div>` +
-      items.map(item => `<div class="card no-date">
-        <div class="card-body">
-          <div class="card-info">
-            <div class="card-row1"><span class="card-name">${esc(item.name)}</span></div>
-            <div class="card-row2">
-              <span class="badge badge-muted">${esc(String(item.quantity))} ${esc(item.unit==='Stueck'?'Stk.':item.unit)}</span>
-              <span class="badge badge-danger">geloescht ${formatDate((item.deletedAt||'').slice(0,10))}</span>
-            </div>
-          </div>
-        </div>
-        <div class="card-actions">
-          <button class="btn-success btn-sm" onclick="restoreItem('${item.id}')">↩️</button>
-        </div>
-      </div>`).join('');
+  const items = filterInventory();
+  document.getElementById('item-count').textContent = `(${items.length})`;
+  if (items.length === 0) {
+    list.innerHTML = '<div class="empty-state"><div class="icon">📦</div><p>Keine Produkte gefunden.</p></div>';
     return;
   }
   const isCompact = currentView === 'compact';
@@ -782,7 +772,13 @@ function saveProduct() {
   lastLocation = data.location || lastLocation;
   if (editingId) {
     const idx = inventory.findIndex(i => i.id === editingId);
-    if (idx >= 0) inventory[idx] = data;
+    if (idx >= 0) {
+      // Verlauf des bestehenden Eintrags mitnehmen - data ist ein neues Objekt
+      const prev = inventory[idx];
+      data.history = prev.history;
+      recordQuantityChange(data, prev.quantity, data.quantity, now);
+      inventory[idx] = data;
+    }
   } else {
     inventory.push(data);
   }
@@ -832,8 +828,10 @@ function quickQty(id, delta) {
     toast('Artikel entfernt', 'info');
     return;
   }
+  const stamp = new Date().toISOString();
+  recordQuantityChange(item, item.quantity, newQty, stamp);
   item.quantity = newQty;
-  item.updatedAt = new Date().toISOString();
+  item.updatedAt = stamp;
   saveToLocalStorage();
   renderInventoryList();
 }
@@ -849,8 +847,10 @@ function updateQuantity(id, newQty) {
     toast('Artikel entfernt', 'info');
     return;
   }
+  const stamp = new Date().toISOString();
+  recordQuantityChange(item, item.quantity, newQty, stamp);
   item.quantity = newQty;
-  item.updatedAt = new Date().toISOString();
+  item.updatedAt = stamp;
   saveToLocalStorage();
   renderInventoryList();
 }
@@ -878,6 +878,94 @@ function restoreItem(id, silent) {
     toast(`"${item.name}" wiederhergestellt`, 'success');
   }
   return true;
+}
+
+/* Zeitleiste aus Loeschungen und Mengenaenderungen, neueste zuerst. */
+function buildHistoryFeed(query) {
+  const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
+  const q = (query || '').trim().toLowerCase();
+  const events = [];
+  for (const item of inventory) {
+    if (!item) continue;
+    if (q && !(item.name || '').toLowerCase().includes(q)) continue;
+    if (item.deletedAt && item.deletedAt > cutoff) {
+      events.push({ type: 'delete', at: item.deletedAt, item });
+    }
+    for (const h of item.history || []) {
+      if (h && h.at > cutoff) {
+        events.push({ type: 'qty', at: h.at, item, from: h.from, to: h.to });
+      }
+    }
+  }
+  return events.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+}
+
+function formatStamp(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso.slice(0, 10);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth()+1)}. ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function renderHistory(list) {
+  const events = buildHistoryFeed(document.getElementById('search-input').value);
+  const deleted = inventory.filter(i => i && i.deletedAt).length;
+  if (events.length === 0) {
+    list.innerHTML = '<div class="empty-state"><div class="icon">🗑️</div><p>Nichts geloescht oder geaendert.</p></div>';
+    return;
+  }
+  const kopf = deleted > 0
+    ? `<button class="btn-success btn-sm" style="width:100%;margin-bottom:8px" onclick="restoreAll()">↩️ Alle ${deleted} geloeschten Artikel wiederherstellen</button>`
+    : '';
+  list.innerHTML = kopf +
+    `<div style="padding:0 4px 8px;font-size:.75rem;color:var(--muted)">
+       Letzte ${TOMBSTONE_TTL_DAYS} Tage. Aeltere Eintraege werden endgueltig entfernt.
+     </div>` +
+    events.map(e => {
+      const runter = e.type === 'qty' && e.to < e.from;
+      const einheit = esc(e.item.unit === 'Stueck' ? 'Stk.' : e.item.unit);
+      const zeile = e.type === 'delete'
+        ? `<span class="badge badge-danger">geloescht</span>
+           <span class="card-loc">${esc(String(e.item.quantity))} ${einheit}</span>`
+        : `<span class="badge ${runter ? 'badge-warn' : 'badge-success'}">${e.from} → ${e.to} ${einheit}</span>`;
+      const knopf = e.type === 'delete'
+        ? `<button class="btn-success btn-sm" title="Wiederherstellen" onclick="restoreItem('${e.item.id}')">↩️</button>`
+        : `<button class="btn-outline btn-sm" title="Zurueck auf ${e.from}" onclick="undoQuantity('${e.item.id}','${e.at}')">↩️ ${e.from}</button>`;
+      return `<div class="card ${e.type === 'delete' ? 'expired' : 'no-date'}">
+        <div class="card-body" onclick="openEditForm('${e.item.id}')" style="cursor:pointer">
+          <div class="card-info">
+            <div class="card-row1"><span class="card-name">${esc(e.item.name)}</span></div>
+            <div class="card-row2">
+              ${zeile}
+              <span class="card-loc">${formatStamp(e.at)}</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-actions">${knopf}</div>
+      </div>`;
+    }).join('');
+}
+
+/* Eine einzelne Mengenaenderung zuruecknehmen: Menge auf den Wert davor
+   setzen und den Eintrag aus dem Verlauf nehmen, damit er nicht doppelt
+   angewendet wird. War der Artikel wegen Menge 0 geloescht, kommt er
+   dabei zurueck. */
+function undoQuantity(id, at) {
+  const item = inventory.find(i => i.id === id);
+  if (!item) return;
+  const eintrag = (item.history || []).find(h => h && h.at === at);
+  if (!eintrag) { toast('Eintrag nicht mehr vorhanden', 'error'); return; }
+  const einheit = item.unit === 'Stueck' ? 'Stk.' : item.unit;
+  if (!confirm(`"${item.name}" zurueck auf ${eintrag.from} ${einheit}?`)) return;
+  const stamp = winningStamp();
+  item.quantity = eintrag.from;
+  item.history = item.history.filter(h => h.at !== at);
+  if (item.deletedAt) delete item.deletedAt;
+  item.updatedAt = stamp;
+  saveToLocalStorage();
+  renderInventoryList();
+  toast(`Zurueck auf ${eintrag.from} ${einheit}`, 'success');
 }
 
 function restoreAll() {
@@ -1082,8 +1170,10 @@ async function dupAction(action) {
   closeModal('dup-modal');
   const existing = inventory.find(i => i.id === duplicateExistingId);
   if (action === 'increase' && existing) {
+    const stamp = new Date().toISOString();
+    recordQuantityChange(existing, existing.quantity, existing.quantity + 1, stamp);
     existing.quantity = existing.quantity + 1;
-    existing.updatedAt = new Date().toISOString();
+    existing.updatedAt = stamp;
     saveToLocalStorage();
     renderInventoryList();
     toast('Menge erhoeht auf ' + existing.quantity, 'success');
