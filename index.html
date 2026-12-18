@@ -47,8 +47,9 @@ label{display:block;font-weight:600;margin-bottom:4px;font-size:.9rem}
 .field{margin-bottom:14px}
 
 /* Header */
-.header{background:var(--primary);color:#fff;padding:16px;text-align:center;
-position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.header{background:var(--primary);color:#fff;padding:16px;text-align:center}
+/* Kopfzeile, Knoepfe, Suche und Filter bleiben beim Scrollen oben stehen */
+.top-fixed{position:sticky;top:0;z-index:100;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 .header h1{font-size:1.3rem;letter-spacing:-.5px}
 
 /* Toolbar */
@@ -165,6 +166,15 @@ box-shadow:0 4px 12px rgba(0,0,0,.2)}
 .dup-dialog p{margin-bottom:14px;font-size:.95rem}
 .dup-dialog .dup-actions{display:flex;flex-direction:column;gap:8px}
 .dup-dialog .dup-actions button{width:100%}
+.batch-row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.batch-row .b-qty{width:68px;flex-shrink:0;text-align:center}
+.batch-row .b-exp{flex:1;min-width:0}
+.batch-row button{flex-shrink:0;white-space:nowrap}
+.card-batches{margin-top:4px}
+.dup-dialog .dup-add{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;text-align:left}
+.dup-dialog .dup-add .field{margin-bottom:4px}
+.dup-dialog .dup-add input{width:100%}
+.dup-dialog .dup-hint{font-size:.78rem;color:var(--muted);margin-bottom:12px}
 
 /* Empty */
 .empty-state{text-align:center;padding:60px 20px;color:var(--muted)}
@@ -190,8 +200,9 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 </head>
 <body>
 
+<div class="top-fixed">
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.64</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.69</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
@@ -233,6 +244,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
   </select>
   <button id="view-toggle" class="view-toggle" onclick="toggleView()">📋 Detailansicht</button>
 </div>
+</div><!-- /top-fixed -->
 
 <div class="inventory-list" id="inventory-list"></div>
 
@@ -298,10 +310,6 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
     <div class="field"><label>Produktname *</label><input type="text" id="f-name" required></div>
     <div class="field"><label>Marke</label><input type="text" id="f-brand"></div>
     <div class="field" style="display:flex;gap:8px">
-      <div style="flex:1"><label>Menge</label><select id="f-quantity">
-        <option value="1">1</option><option value="2">2</option><option value="3">3</option>
-        <option value="4">4</option><option value="5">5</option><option value="6">6</option>
-      </select></div>
       <div style="flex:1"><label>Einheit</label><select id="f-unit">
         <option value="Stueck">Stueck</option><option value="g">g</option><option value="kg">kg</option>
         <option value="ml">ml</option><option value="l">l</option><option value="Packung">Packung</option>
@@ -314,11 +322,9 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
         <option value="10">10%</option>
       </select></div>
     </div>
-    <div class="field"><label>Haltbarkeitsdatum</label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input type="date" id="f-expiry" style="flex:1">
-        <button type="button" class="btn-outline btn-sm" style="flex-shrink:0;white-space:nowrap" onclick="snapToLastDay()">Monatsende</button>
-      </div>
+    <div class="field"><label>Menge &amp; Haltbarkeitsdatum</label>
+      <div id="f-batches"></div>
+      <button type="button" class="btn-outline btn-sm" style="width:100%" onclick="addBatchRow()">+ Weiterer Bestand mit anderem Datum</button>
     </div>
     <div class="modal-actions" style="margin-top:12px;margin-bottom:14px">
       <button class="btn-danger" onclick="closeModal('product-modal')">Abbrechen</button>
@@ -361,13 +367,40 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
   </div>
 </div>
 
+<!-- Bestand fuer Minus waehlen -->
+<div class="modal-overlay" id="batch-pick-modal">
+  <div class="modal dup-dialog">
+    <h2>Welcher Bestand?</h2>
+    <p id="batch-pick-info"></p>
+    <div class="dup-actions" id="batch-pick-list"></div>
+    <div id="batch-pick-new" class="batch-row" style="margin-top:10px">
+      <input type="date" id="batch-pick-date" class="b-exp" aria-label="Datum für neuen Bestand">
+      <button class="btn-primary btn-sm" onclick="pickBatchNew()">+ 1 neuer Bestand</button>
+    </div>
+    <div class="dup-actions" style="margin-top:8px">
+      <button class="btn-outline" onclick="closeModal('batch-pick-modal')">Abbrechen</button>
+    </div>
+  </div>
+</div>
+
 <!-- Duplicate Modal -->
 <div class="modal-overlay" id="dup-modal">
   <div class="modal dup-dialog">
     <h2>Produkt bereits vorhanden</h2>
     <p id="dup-info"></p>
+    <div class="dup-add">
+      <div class="field">
+        <label for="dup-qty">Menge hinzu (<span id="dup-unit"></span>)</label>
+        <input type="number" id="dup-qty" min="0" step="any" value="1" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="dup-expiry">Ablaufdatum</label>
+        <input type="date" id="dup-expiry">
+      </div>
+    </div>
+    <p class="dup-hint">Ein anderes Datum wird als eigener Bestand geführt.</p>
     <div class="dup-actions">
-      <button class="btn-primary" onclick="dupAction('increase')">Menge erhoehen</button>
+      <button class="btn-primary" onclick="dupAction('increase')">Menge erhöhen</button>
       <button class="btn-success" onclick="dupAction('new')">Neuen Eintrag anlegen</button>
       <button class="btn-warn" onclick="dupAction('edit')">Vorhandenen bearbeiten</button>
       <button class="btn-outline" onclick="closeModal('dup-modal')">Abbrechen</button>
@@ -435,12 +468,119 @@ function activeItems(list) {
    ein unbegrenzter Verlauf wuerde es aufblaehen. */
 const HISTORY_MAX = 8;
 
-function recordQuantityChange(item, from, to, stamp) {
+/* prevBatches: Teilbestaende vor der Aenderung (nur wenn mehrere im Spiel
+   sind) - damit undoQuantity() auch die Aufteilung zuruecksetzen kann. */
+function recordQuantityChange(item, from, to, stamp, prevBatches) {
   if (!item || from === to) return;
   const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
   const hist = (item.history || []).filter(h => h && h.at > cutoff);
-  hist.push({ at: stamp || new Date().toISOString(), from, to });
+  const entry = { at: stamp || new Date().toISOString(), from, to };
+  if (prevBatches && (prevBatches.length > 1 || (item.batches && item.batches.length > 1))) {
+    entry.b = prevBatches.map(b => ({ qty: b.qty, expiry: b.expiry }));
+  }
+  hist.push(entry);
   item.history = hist.slice(-HISTORY_MAX);
+}
+
+/* ── Teilbestaende ──
+   Ein Artikel kann mehrere Bestaende mit eigenem Ablaufdatum haben:
+   item.batches = [{qty, expiry}]. Das Feld existiert nur bei zwei oder
+   mehr Bestaenden; quantity (Summe) und expiry (fruehestes Datum) werden
+   immer mitgefuehrt. So bleiben Filter, Sortierung, Export und Geraete
+   mit aelterer Version ohne Anpassung gueltig. */
+function roundQty(n) { return Math.round(Number(n) * 1000) / 1000; }
+
+function batchSum(batches) {
+  return roundQty(batches.reduce((s, b) => s + (Number(b.qty) || 0), 0));
+}
+
+/* Leere Daten zuletzt, sonst aufsteigend - Reihenfolge zum Verbrauchen. */
+function sortBatches(batches) {
+  return batches.sort((a, b) => (a.expiry || '9999').localeCompare(b.expiry || '9999'));
+}
+
+/* Liefert die Teilbestaende eines Artikels, immer mindestens einen.
+   Hat ein Geraet mit aelterer Version nur quantity geaendert, wird die
+   Differenz hier auf die Bestaende umgelegt. */
+function getBatches(item) {
+  if (!item) return [];
+  if (!Array.isArray(item.batches) || item.batches.length < 2) {
+    return [{ qty: roundQty(item.quantity || 0), expiry: item.expiry || '' }];
+  }
+  const batches = sortBatches(item.batches.map(b => ({ qty: roundQty(b.qty || 0), expiry: b.expiry || '' })));
+  const delta = roundQty((Number(item.quantity) || 0) - batchSum(batches));
+  // V1.65 setzte bei Zugang mit frueherem Datum nur expiry - das ist dann ein neuer Bestand
+  if (delta > 0 && item.expiry && !batches.some(b => b.expiry === item.expiry)) {
+    return sortBatches(batches.concat({ qty: delta, expiry: item.expiry }));
+  }
+  if (delta !== 0) return shiftBatches(batches, delta);
+  return batches;
+}
+
+/* Menge auf Bestaende umlegen: Abgang vom zuerst ablaufenden Bestand,
+   Zugang zum Bestand mit passendem bzw. spaetestem Datum. */
+function shiftBatches(batches, delta, preferExpiry) {
+  const out = batches.map(b => ({ ...b }));
+  if (delta < 0) {
+    let rest = -delta;
+    for (const b of out) {
+      if (rest <= 0) break;
+      const take = Math.min(b.qty, rest);
+      b.qty = roundQty(b.qty - take);
+      rest = roundQty(rest - take);
+    }
+  } else if (delta > 0) {
+    const target = (preferExpiry !== undefined && out.find(b => b.expiry === preferExpiry))
+      || out.filter(b => b.expiry).slice(-1)[0] || out[out.length - 1];
+    if (target) target.qty = roundQty(target.qty + delta);
+    else out.push({ qty: delta, expiry: preferExpiry || '' });
+  }
+  return out;
+}
+
+/* Bestaende setzen: gleiche Daten zusammenfassen, leere entfernen,
+   quantity/expiry ableiten. Bei nur einem Bestand entfaellt batches. */
+function setBatches(item, batches) {
+  const merged = new Map();
+  for (const b of batches) {
+    const qty = roundQty(b.qty || 0);
+    if (!(qty > 0)) continue;
+    const key = b.expiry || '';
+    merged.set(key, roundQty((merged.get(key) || 0) + qty));
+  }
+  const list = sortBatches([...merged].map(([expiry, qty]) => ({ qty, expiry })));
+  if (list.length === 0) {
+    item.quantity = 0;
+    delete item.batches;
+    return;
+  }
+  item.quantity = batchSum(list);
+  const dated = list.filter(b => b.expiry);
+  item.expiry = dated.length ? dated[0].expiry : '';
+  if (list.length > 1) item.batches = list;
+  else delete item.batches;
+}
+
+/* Gesamtmenge aendern und die Differenz auf die Bestaende umlegen. */
+function applyTotal(item, newQty) {
+  setBatches(item, shiftBatches(getBatches(item), roundQty(newQty - (Number(item.quantity) || 0))));
+}
+
+function shortDate(ds) {
+  const p = (ds || '').split('-');
+  return p.length === 3 ? `${p[2]}.${p[1]}.${p[0].slice(2)}` : ds;
+}
+
+/* Kleine Marken je Bestand fuer die Karten. */
+function batchChips(item) {
+  if (!item.batches || item.batches.length < 2) return '';
+  const batches = getBatches(item).filter(b => b.qty > 0);
+  if (batches.length < 2) return '';
+  const unit = item.unit === 'Stueck' ? 'Stk.' : item.unit;
+  const cls = { expired: 'badge-danger', expiring: 'badge-warn', ok: 'badge-success', 'no-date': 'badge-muted' };
+  return batches.map(b =>
+    `<span class="badge ${cls[getExpiryStatus(b.expiry)]}">${esc(String(b.qty))} ${esc(unit)} · ${b.expiry ? shortDate(b.expiry) : 'ohne Datum'}</span>`
+  ).join('');
 }
 
 function markDeleted(id, stamp) {
@@ -626,6 +766,7 @@ function renderInventoryList() {
             <span class="badge badge-muted">${esc(String(item.quantity))} ${esc(item.unit==='Stueck'?'Stk.':item.unit)}</span>
             ${fillBadge}
             ${expiryLabel(status, item.expiry)}
+            ${item.batches && item.batches.length > 1 ? `<span class="badge badge-muted" title="Bestände mit eigenem Ablaufdatum">${item.batches.length} Daten</span>` : ''}
           </div>
         </div>
         <div class="card-actions">
@@ -652,6 +793,7 @@ function renderInventoryList() {
             ${item.location ? `<span class="card-loc">📍${esc(item.location)}</span>` : ''}
             ${item.createdAt ? `<span class="card-loc">🗓️${formatDate(item.createdAt.slice(0,10))}</span>` : ''}
           </div>
+          ${item.batches && item.batches.length > 1 ? `<div class="card-row2 card-batches">${batchChips(item)}</div>` : ''}
         </div>
       </div>
       <div class="card-actions">
@@ -670,8 +812,54 @@ function esc(s) {
 }
 
 /* ── Expiry helpers ── */
-function snapToLastDay() {
-  const input = document.getElementById('f-expiry');
+/* ── Bestandszeilen im Formular ──
+   Die erste Zeile traegt die IDs f-quantity / f-expiry, damit der
+   Fokus nach Scan und Barcode-Suche weiter dort landet. */
+function batchRowHtml(b) {
+  return `<div class="batch-row">
+    <input type="number" class="b-qty" min="0" step="any" inputmode="decimal" value="${esc(String(b.qty))}" aria-label="Menge">
+    <input type="date" class="b-exp" value="${esc(b.expiry || '')}" aria-label="Haltbarkeitsdatum">
+    <button type="button" class="btn-outline btn-sm" onclick="snapToLastDay(this)">Monatsende</button>
+    <button type="button" class="btn-danger btn-sm b-del" title="Bestand entfernen" onclick="removeBatchRow(this)">✕</button>
+  </div>`;
+}
+
+function readBatchRows() {
+  return [...document.querySelectorAll('#f-batches .batch-row')].map(r => ({
+    qty: parseFloat(String(r.querySelector('.b-qty').value).replace(',', '.')),
+    expiry: r.querySelector('.b-exp').value || ''
+  }));
+}
+
+function renderBatchRows(batches) {
+  const box = document.getElementById('f-batches');
+  box.innerHTML = batches.map(batchRowHtml).join('');
+  const rows = box.querySelectorAll('.batch-row');
+  rows.forEach((r, i) => {
+    r.querySelector('.b-qty').id = i === 0 ? 'f-quantity' : '';
+    r.querySelector('.b-exp').id = i === 0 ? 'f-expiry' : '';
+    r.querySelector('.b-del').style.display = rows.length > 1 ? '' : 'none';
+  });
+}
+
+function addBatchRow() {
+  const rows = readBatchRows();
+  rows.push({ qty: 1, expiry: '' });
+  renderBatchRows(rows);
+  const last = [...document.querySelectorAll('#f-batches .b-exp')].pop();
+  if (last) { last.focus(); try { last.showPicker && last.showPicker(); } catch(e) {} }
+}
+
+function removeBatchRow(btn) {
+  const row = btn.closest('.batch-row');
+  const idx = [...document.querySelectorAll('#f-batches .batch-row')].indexOf(row);
+  const rows = readBatchRows();
+  rows.splice(idx, 1);
+  renderBatchRows(rows.length ? rows : [{ qty: 1, expiry: '' }]);
+}
+
+function snapToLastDay(btn) {
+  const input = btn ? btn.closest('.batch-row').querySelector('.b-exp') : document.getElementById('f-expiry');
   if (!input.value) {
     const now = new Date();
     const y = now.getFullYear(), m = now.getMonth() + 1;
@@ -723,9 +911,11 @@ function openProductForm(data) {
   document.getElementById('f-barcode').value = (data && data.barcode) || '';
   document.getElementById('f-name').value = (data && data.name) || '';
   document.getElementById('f-brand').value = (data && data.brand) || '';
-  document.getElementById('f-quantity').value = (data && data.quantity != null) ? data.quantity : 1;
+  renderBatchRows(data && data.id
+    ? getBatches(data).filter(b => b.qty > 0)
+    : [{ qty: (data && data.quantity != null) ? data.quantity : 1, expiry: (data && data.expiry) || '' }]);
+  if (!document.getElementById('f-quantity')) renderBatchRows([{ qty: 1, expiry: '' }]);
   document.getElementById('f-unit').value = (data && data.unit) || 'Stueck';
-  document.getElementById('f-expiry').value = (data && data.expiry) || '';
   document.getElementById('f-fill').value = (data && data.fill != null) ? data.fill : 100;
   document.getElementById('f-location').value = (data && data.location) || lastLocation;
   document.getElementById('f-note').value = (data && data.note) || '';
@@ -760,9 +950,7 @@ function saveProduct() {
     barcode,
     name,
     brand: document.getElementById('f-brand').value.trim(),
-    quantity: parseInt(document.getElementById('f-quantity').value) || 1,
     unit: document.getElementById('f-unit').value,
-    expiry: document.getElementById('f-expiry').value || '',
     fill: parseInt(document.getElementById('f-fill').value) || 100,
     location: document.getElementById('f-location').value,
     note: document.getElementById('f-note').value.trim(),
@@ -770,6 +958,10 @@ function saveProduct() {
     createdAt: editingId ? (inventory.find(i=>i.id===editingId)||{}).createdAt || now : now,
     updatedAt: now
   };
+  const rows = readBatchRows();
+  setBatches(data, rows);
+  // Alle Mengen leer/0: wie bisher mit Menge 1 anlegen, Datum der ersten Zeile
+  if (!(data.quantity > 0)) setBatches(data, [{ qty: 1, expiry: (rows[0] && rows[0].expiry) || '' }]);
   lastLocation = data.location || lastLocation;
   if (editingId) {
     const idx = inventory.findIndex(i => i.id === editingId);
@@ -777,7 +969,7 @@ function saveProduct() {
       // Verlauf des bestehenden Eintrags mitnehmen - data ist ein neues Objekt
       const prev = inventory[idx];
       data.history = prev.history;
-      recordQuantityChange(data, prev.quantity, data.quantity, now);
+      recordQuantityChange(data, prev.quantity, data.quantity, now, getBatches(prev));
       inventory[idx] = data;
     }
   } else {
@@ -817,10 +1009,60 @@ function setQtyFromInput() {
   }
 }
 
+/* − / + bei mehreren Bestaenden: erst fragen, welcher Bestand gemeint ist.
+   Beim Plus laesst sich zusaetzlich ein neuer Bestand mit eigenem Datum anlegen. */
+let batchPickId = null;
+
+function openBatchPick(id, delta) {
+  const item = inventory.find(i => i.id === id);
+  if (!item) return;
+  batchPickId = id;
+  const plus = delta > 0;
+  const unit = item.unit === 'Stueck' ? 'Stk.' : item.unit;
+  const cls = { expired: 'btn-danger', expiring: 'btn-warn', ok: 'btn-success', 'no-date': 'btn-outline' };
+  document.getElementById('batch-pick-info').textContent =
+    `"${item.name}" – ${item.quantity} ${unit} gesamt. ${plus ? 'Zu welchem Bestand 1 hinzufügen?' : 'Von welchem Bestand 1 abziehen?'}`;
+  document.getElementById('batch-pick-list').innerHTML = getBatches(item).filter(b => b.qty > 0).map(b =>
+    `<button class="${cls[getExpiryStatus(b.expiry)]}" onclick="pickBatch('${esc(item.id)}','${esc(b.expiry)}',${plus ? 1 : -1})">
+      ${plus ? '+' : '−'} 1 &nbsp;·&nbsp; ${esc(String(b.qty))} ${esc(unit)} ${b.expiry ? 'bis ' + formatDate(b.expiry) : 'ohne Datum'}
+    </button>`
+  ).join('');
+  document.getElementById('batch-pick-new').style.display = plus ? '' : 'none';
+  document.getElementById('batch-pick-date').value = '';
+  openModal('batch-pick-modal');
+}
+
+function pickBatch(id, expiry, delta) {
+  closeModal('batch-pick-modal');
+  const item = inventory.find(i => i.id === id);
+  if (!item) return;
+  const prev = getBatches(item);
+  const target = prev.find(b => b.expiry === expiry && b.qty > 0);
+  if (!target && delta < 0) { toast('Bestand nicht mehr vorhanden', 'error'); renderInventoryList(); return; }
+  const stamp = new Date().toISOString();
+  const from = item.quantity;
+  const next = target
+    ? prev.map(b => b === target ? { ...b, qty: roundQty(b.qty + (delta < 0 ? -Math.min(1, b.qty) : delta)) } : b)
+    : prev.concat({ qty: delta, expiry });
+  setBatches(item, next);
+  recordQuantityChange(item, from, item.quantity, stamp, prev);
+  item.updatedAt = stamp;
+  saveToLocalStorage();
+  renderInventoryList();
+  toast(`${expiry ? formatDate(expiry) : 'Ohne Datum'}: 1 ${delta < 0 ? 'abgezogen' : 'hinzugefügt'}`, 'success');
+}
+
+function pickBatchNew() {
+  const expiry = document.getElementById('batch-pick-date').value;
+  if (!expiry) { toast('Bitte ein Datum wählen', 'error'); return; }
+  pickBatch(batchPickId, expiry, 1);
+}
+
 function quickQty(id, delta) {
   const item = inventory.find(i => i.id === id);
   if (!item) return;
-  const newQty = item.quantity + delta;
+  if (getBatches(item).filter(b => b.qty > 0).length > 1) { openBatchPick(id, delta); return; }
+  const newQty = roundQty(item.quantity + delta);
   if (newQty <= 0) {
     if (!confirm(`"${item.name}" entfernen (Menge = 0)?`)) return;
     markDeleted(id);
@@ -830,8 +1072,10 @@ function quickQty(id, delta) {
     return;
   }
   const stamp = new Date().toISOString();
-  recordQuantityChange(item, item.quantity, newQty, stamp);
-  item.quantity = newQty;
+  const prev = getBatches(item);
+  const from = item.quantity;
+  applyTotal(item, newQty);
+  recordQuantityChange(item, from, item.quantity, stamp, prev);
   item.updatedAt = stamp;
   saveToLocalStorage();
   renderInventoryList();
@@ -849,8 +1093,10 @@ function updateQuantity(id, newQty) {
     return;
   }
   const stamp = new Date().toISOString();
-  recordQuantityChange(item, item.quantity, newQty, stamp);
-  item.quantity = newQty;
+  const prev = getBatches(item);
+  const from = item.quantity;
+  applyTotal(item, newQty);
+  recordQuantityChange(item, from, item.quantity, stamp, prev);
   item.updatedAt = stamp;
   saveToLocalStorage();
   renderInventoryList();
@@ -960,7 +1206,9 @@ function undoQuantity(id, at) {
   const einheit = item.unit === 'Stueck' ? 'Stk.' : item.unit;
   if (!confirm(`"${item.name}" zurueck auf ${eintrag.from} ${einheit}?`)) return;
   const stamp = winningStamp();
-  item.quantity = eintrag.from;
+  // Mit gespeicherter Aufteilung exakt zuruecksetzen, sonst nur die Summe
+  if (Array.isArray(eintrag.b) && batchSum(eintrag.b) === roundQty(eintrag.from)) setBatches(item, eintrag.b);
+  else applyTotal(item, eintrag.from);
   item.history = item.history.filter(h => h.at !== at);
   if (item.deletedAt) delete item.deletedAt;
   item.updatedAt = stamp;
@@ -1149,6 +1397,11 @@ async function handleScannedBarcode(barcode) {
     duplicateExistingId = existing.id;
     document.getElementById('dup-info').textContent =
       `"${existing.name}" (${existing.quantity} ${existing.unit}) ist bereits vorhanden.`;
+    document.getElementById('dup-unit').textContent = existing.unit || '';
+    document.getElementById('dup-qty').value = 1;
+    // Vorschlag: spaetestes vorhandenes Datum - unveraendert uebernommen landet die Menge dort
+    const dated = getBatches(existing).filter(b => b.expiry);
+    document.getElementById('dup-expiry').value = dated.length ? dated[dated.length - 1].expiry : '';
     openModal('dup-modal');
     return;
   }
@@ -1171,13 +1424,20 @@ async function dupAction(action) {
   closeModal('dup-modal');
   const existing = inventory.find(i => i.id === duplicateExistingId);
   if (action === 'increase' && existing) {
+    const add = parseFloat(String(document.getElementById('dup-qty').value).replace(',', '.'));
+    if (!(add > 0)) { toast('Bitte eine Menge größer 0 angeben', 'error'); openModal('dup-modal'); return; }
+    const newExpiry = document.getElementById('dup-expiry').value;
     const stamp = new Date().toISOString();
-    recordQuantityChange(existing, existing.quantity, existing.quantity + 1, stamp);
-    existing.quantity = existing.quantity + 1;
+    const prev = getBatches(existing);
+    const from = existing.quantity;
+    // Anderes Datum = eigener Teilbestand, gleiches Datum wird zusammengefasst
+    setBatches(existing, prev.concat({ qty: add, expiry: newExpiry }));
+    recordQuantityChange(existing, from, existing.quantity, stamp, prev);
     existing.updatedAt = stamp;
     saveToLocalStorage();
     renderInventoryList();
-    toast('Menge erhoeht auf ' + existing.quantity, 'success');
+    const n = existing.batches ? existing.batches.length : 1;
+    toast(`Menge erhöht auf ${existing.quantity}` + (n > 1 ? ` (${n} Bestände)` : ''), 'success');
   } else if (action === 'edit' && existing) {
     openProductForm(existing);
   } else if (action === 'new') {
@@ -1216,10 +1476,13 @@ function exportCsv() {
   const active = activeItems();
   if (active.length === 0) { toast('Keine Daten zum Exportieren', 'error'); return; }
   const headers = ['Produktname','Marke','Menge','Einheit',
-    'Haltbarkeitsdatum','Lagerort','Notiz','Erfasst am','Geaendert am'];
+    'Haltbarkeitsdatum','Lagerort','Notiz','Erfasst am','Geaendert am','Bestaende'];
   const rows = active.map(i => [
     i.name, i.brand, i.quantity, i.unit,
-    i.expiry, i.location, i.note, i.createdAt, i.updatedAt
+    i.expiry, i.location, i.note, i.createdAt, i.updatedAt,
+    i.batches && i.batches.length > 1
+      ? getBatches(i).filter(b => b.qty > 0).map(b => `${b.qty}x ${b.expiry || 'ohne Datum'}`).join(' | ')
+      : ''
   ].map(v => `"${String(v||'').replace(/"/g,'""')}"`).join(';'));
   const csv = '\uFEFF' + [headers.join(';'), ...rows].join('\r\n');
   const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
@@ -1665,6 +1928,7 @@ function renderDuplicates(list) {
         <div style="padding:6px 10px;background:var(--bg);display:flex;align-items:center;gap:6px">
           <b style="font-size:.85rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g[0].name)}</b>
           <span class="badge ${badgeCls[conf]}">${g.length}x ${conf}</span>
+          <button class="btn-primary btn-sm" title="Zu einem Artikel mit mehreren Beständen zusammenführen" onclick="mergeDuplicateGroup('${g[0].id}')">Zusammenführen</button>
         </div>
         ${g.map((item,idx) => `<div class="card ${getExpiryStatus(item.expiry)}" style="border-radius:0;box-shadow:none;border-bottom:1px solid var(--border)">
           <div class="card-body" onclick="openEditForm('${item.id}')" style="cursor:pointer">
@@ -1687,6 +1951,36 @@ function renderDuplicates(list) {
         </div>`).join('')}
       </div>`;
     }).join('');
+}
+
+/* Gruppe zusammenfuehren: Der aelteste Eintrag uebernimmt die Mengen der
+   anderen als eigene Bestaende (gleiches Datum wird addiert); die anderen
+   landen im Papierkorb. Nur bei gleicher Einheit - 500 g und 2 Stueck
+   lassen sich nicht sinnvoll addieren. */
+function mergeDuplicateGroup(firstId) {
+  const first = inventory.find(i => i.id === firstId);
+  if (!first) return;
+  const group = findDuplicateGroups().find(g => g[0].id === firstId);
+  if (!group || group.length < 2) return;
+  if (group.some(i => (i.unit || '') !== (first.unit || ''))) {
+    toast('Unterschiedliche Einheiten - bitte einzeln bearbeiten', 'error');
+    return;
+  }
+  const all = group.flatMap(i => getBatches(i));
+  const total = batchSum(all);
+  if (!confirm(`${group.length} Einträge "${first.name}" zu einem mit ${total} ${first.unit} zusammenführen?\nDie übrigen landen im Papierkorb.`)) return;
+  // Ein Stempel fuer alles, damit Zusammenfuehrung und Loeschungen gemeinsam gewinnen
+  const stamp = winningStamp();
+  const prev = getBatches(first);
+  const from = first.quantity;
+  setBatches(first, all);
+  recordQuantityChange(first, from, first.quantity, stamp, prev);
+  first.updatedAt = stamp;
+  group.slice(1).forEach(i => markDeleted(i.id, stamp));
+  saveToLocalStorage();
+  renderInventoryList();
+  const n = first.batches ? first.batches.length : 1;
+  toast(`Zusammengeführt: ${first.quantity} ${first.unit}, ${n} ${n > 1 ? 'Bestände' : 'Bestand'}`, 'success');
 }
 
 /* Loeschen aus der Duplikat-Ansicht: normale Loeschmarkierung, also
