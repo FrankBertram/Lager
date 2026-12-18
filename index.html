@@ -202,7 +202,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 
 <div class="top-fixed">
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.69</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.71</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
@@ -383,6 +383,23 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
   </div>
 </div>
 
+<!-- Zusammenfuehren -->
+<div class="modal-overlay" id="merge-modal">
+  <div class="modal">
+    <h2 style="text-align:center">Zusammenführen</h2>
+    <p id="merge-info" style="font-size:.9rem;margin-bottom:12px"></p>
+    <div class="field"><label>Menge &amp; Haltbarkeitsdatum</label>
+      <div id="merge-batches" oninput="updateMergeTotal()" onclick="setTimeout(updateMergeTotal)"></div>
+      <button type="button" class="btn-outline btn-sm" style="width:100%" onclick="addBatchRow('merge-batches');updateMergeTotal()">+ Weiterer Bestand mit anderem Datum</button>
+    </div>
+    <p style="text-align:center;font-weight:600;margin-bottom:12px">Gesamt: <span id="merge-total"></span> <span id="merge-unit"></span></p>
+    <div class="modal-actions">
+      <button class="btn-outline" onclick="closeModal('merge-modal')">Abbrechen</button>
+      <button class="btn-primary" onclick="confirmMerge()">Zusammenführen</button>
+    </div>
+  </div>
+</div>
+
 <!-- Duplicate Modal -->
 <div class="modal-overlay" id="dup-modal">
   <div class="modal dup-dialog">
@@ -470,12 +487,21 @@ const HISTORY_MAX = 8;
 
 /* prevBatches: Teilbestaende vor der Aenderung (nur wenn mehrere im Spiel
    sind) - damit undoQuantity() auch die Aufteilung zuruecksetzen kann. */
+/* Vergleichsschluessel einer Bestandsliste: Menge@Datum, sortiert. */
+function batchSig(list) {
+  return (list || []).filter(b => b && b.qty > 0).map(b => roundQty(b.qty) + '@' + (b.expiry || '')).sort().join('|');
+}
+
+/* Gleiche Menge, aber andere Bestaende oder anderes Datum (z. B. beim
+   Bearbeiten) wird ebenfalls protokolliert - mit der alten Aufteilung als b. */
 function recordQuantityChange(item, from, to, stamp, prevBatches) {
-  if (!item || from === to) return;
+  if (!item) return;
+  const batchesChanged = !!prevBatches && batchSig(prevBatches) !== batchSig(getBatches(item));
+  if (from === to && !batchesChanged) return;
   const cutoff = new Date(Date.now() - TOMBSTONE_TTL_DAYS * 86400000).toISOString();
   const hist = (item.history || []).filter(h => h && h.at > cutoff);
   const entry = { at: stamp || new Date().toISOString(), from, to };
-  if (prevBatches && (prevBatches.length > 1 || (item.batches && item.batches.length > 1))) {
+  if (prevBatches && (from === to || prevBatches.length > 1 || (item.batches && item.batches.length > 1))) {
     entry.b = prevBatches.map(b => ({ qty: b.qty, expiry: b.expiry }));
   }
   hist.push(entry);
@@ -824,38 +850,46 @@ function batchRowHtml(b) {
   </div>`;
 }
 
-function readBatchRows() {
-  return [...document.querySelectorAll('#f-batches .batch-row')].map(r => ({
+function readBatchRows(boxId) {
+  return [...document.querySelectorAll('#' + (boxId || 'f-batches') + ' .batch-row')].map(r => ({
     qty: parseFloat(String(r.querySelector('.b-qty').value).replace(',', '.')),
     expiry: r.querySelector('.b-exp').value || ''
   }));
 }
 
-function renderBatchRows(batches) {
-  const box = document.getElementById('f-batches');
+/* boxId: Container der Zeilen - Produktformular (f-batches) oder
+   Zusammenfuehren-Dialog (merge-batches). Nur im Formular bekommt die
+   erste Zeile die IDs f-quantity / f-expiry. */
+function renderBatchRows(batches, boxId) {
+  const id = boxId || 'f-batches';
+  const box = document.getElementById(id);
   box.innerHTML = batches.map(batchRowHtml).join('');
   const rows = box.querySelectorAll('.batch-row');
   rows.forEach((r, i) => {
-    r.querySelector('.b-qty').id = i === 0 ? 'f-quantity' : '';
-    r.querySelector('.b-exp').id = i === 0 ? 'f-expiry' : '';
+    if (id === 'f-batches') {
+      r.querySelector('.b-qty').id = i === 0 ? 'f-quantity' : '';
+      r.querySelector('.b-exp').id = i === 0 ? 'f-expiry' : '';
+    }
     r.querySelector('.b-del').style.display = rows.length > 1 ? '' : 'none';
   });
 }
 
-function addBatchRow() {
-  const rows = readBatchRows();
+function addBatchRow(boxId) {
+  const id = boxId || 'f-batches';
+  const rows = readBatchRows(id);
   rows.push({ qty: 1, expiry: '' });
-  renderBatchRows(rows);
-  const last = [...document.querySelectorAll('#f-batches .b-exp')].pop();
+  renderBatchRows(rows, id);
+  const last = [...document.querySelectorAll('#' + id + ' .b-exp')].pop();
   if (last) { last.focus(); try { last.showPicker && last.showPicker(); } catch(e) {} }
 }
 
 function removeBatchRow(btn) {
+  const box = btn.closest('[id]');
   const row = btn.closest('.batch-row');
-  const idx = [...document.querySelectorAll('#f-batches .batch-row')].indexOf(row);
-  const rows = readBatchRows();
+  const idx = [...box.querySelectorAll('.batch-row')].indexOf(row);
+  const rows = readBatchRows(box.id);
   rows.splice(idx, 1);
-  renderBatchRows(rows.length ? rows : [{ qty: 1, expiry: '' }]);
+  renderBatchRows(rows.length ? rows : [{ qty: 1, expiry: '' }], box.id);
 }
 
 function snapToLastDay(btn) {
@@ -1140,7 +1174,7 @@ function buildHistoryFeed(query) {
     }
     for (const h of item.history || []) {
       if (h && h.at > cutoff) {
-        events.push({ type: 'qty', at: h.at, item, from: h.from, to: h.to });
+        events.push({ type: 'qty', at: h.at, item, from: h.from, to: h.to, b: h.b });
       }
     }
   }
@@ -1153,6 +1187,12 @@ function formatStamp(iso) {
   if (isNaN(d.getTime())) return iso.slice(0, 10);
   const p = n => String(n).padStart(2, '0');
   return `${p(d.getDate())}.${p(d.getMonth()+1)}. ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/* Kurzform einer Bestandsliste fuer Verlauf und Rueckfragen. */
+function batchText(list, einheit) {
+  return (list || []).filter(b => b && b.qty > 0)
+    .map(b => `${b.qty} ${einheit} ${b.expiry ? shortDate(b.expiry) : 'o. D.'}`).join(', ');
 }
 
 function renderHistory(list) {
@@ -1175,10 +1215,13 @@ function renderHistory(list) {
       const zeile = e.type === 'delete'
         ? `<span class="badge badge-danger">geloescht</span>
            <span class="card-loc">${esc(String(e.item.quantity))} ${einheit}</span>`
-        : `<span class="badge ${runter ? 'badge-warn' : 'badge-success'}">${e.from} → ${e.to} ${einheit}</span>`;
+        : (e.from === e.to
+            ? `<span class="badge badge-muted">Bestände geändert</span>`
+            : `<span class="badge ${runter ? 'badge-warn' : 'badge-success'}">${e.from} → ${e.to} ${einheit}</span>`)
+          + (e.b ? `<span class="card-loc">vorher: ${esc(batchText(e.b, einheit))}</span>` : '');
       const knopf = e.type === 'delete'
         ? `<button class="btn-success btn-sm" title="Wiederherstellen" onclick="restoreItem('${e.item.id}')">↩️</button>`
-        : `<button class="btn-outline btn-sm" title="Zurueck auf ${e.from}" onclick="undoQuantity('${e.item.id}','${e.at}')">↩️ ${e.from}</button>`;
+        : `<button class="btn-outline btn-sm" title="Zurueck auf vorherigen Stand" onclick="undoQuantity('${e.item.id}','${e.at}')">↩️ ${e.from === e.to ? 'vorher' : e.from}</button>`;
       return `<div class="card ${e.type === 'delete' ? 'expired' : 'no-date'}">
         <div class="card-body" onclick="openEditForm('${e.item.id}')" style="cursor:pointer">
           <div class="card-info">
@@ -1204,7 +1247,8 @@ function undoQuantity(id, at) {
   const eintrag = (item.history || []).find(h => h && h.at === at);
   if (!eintrag) { toast('Eintrag nicht mehr vorhanden', 'error'); return; }
   const einheit = item.unit === 'Stueck' ? 'Stk.' : item.unit;
-  if (!confirm(`"${item.name}" zurueck auf ${eintrag.from} ${einheit}?`)) return;
+  const ziel = Array.isArray(eintrag.b) ? batchText(eintrag.b, einheit) : `${eintrag.from} ${einheit}`;
+  if (!confirm(`"${item.name}" zurück auf ${ziel}?`)) return;
   const stamp = winningStamp();
   // Mit gespeicherter Aufteilung exakt zuruecksetzen, sonst nur die Summe
   if (Array.isArray(eintrag.b) && batchSum(eintrag.b) === roundQty(eintrag.from)) setBatches(item, eintrag.b);
@@ -1214,7 +1258,7 @@ function undoQuantity(id, at) {
   item.updatedAt = stamp;
   saveToLocalStorage();
   renderInventoryList();
-  toast(`Zurueck auf ${eintrag.from} ${einheit}`, 'success');
+  toast(`Zurück auf ${ziel}`, 'success');
 }
 
 function restoreAll() {
@@ -1957,6 +2001,8 @@ function renderDuplicates(list) {
    anderen als eigene Bestaende (gleiches Datum wird addiert); die anderen
    landen im Papierkorb. Nur bei gleicher Einheit - 500 g und 2 Stueck
    lassen sich nicht sinnvoll addieren. */
+let mergeGroupIds = [];
+
 function mergeDuplicateGroup(firstId) {
   const first = inventory.find(i => i.id === firstId);
   if (!first) return;
@@ -1966,17 +2012,39 @@ function mergeDuplicateGroup(firstId) {
     toast('Unterschiedliche Einheiten - bitte einzeln bearbeiten', 'error');
     return;
   }
-  const all = group.flatMap(i => getBatches(i));
-  const total = batchSum(all);
-  if (!confirm(`${group.length} Einträge "${first.name}" zu einem mit ${total} ${first.unit} zusammenführen?\nDie übrigen landen im Papierkorb.`)) return;
+  mergeGroupIds = group.map(i => i.id);
+  // Je Eintrag eigene Zeilen, noch nicht zusammengefasst - so lassen sich
+  // Daten nachtragen, bevor gleiche Daten addiert werden.
+  const rows = group.flatMap(i => getBatches(i).filter(b => b.qty > 0));
+  document.getElementById('merge-info').textContent =
+    `${group.length} Einträge "${first.name}" werden zu einem Artikel. Mengen und Daten kannst du vorher anpassen; gleiche Daten werden addiert.`;
+  document.getElementById('merge-unit').textContent = first.unit === 'Stueck' ? 'Stk.' : first.unit;
+  renderBatchRows(rows.length ? rows : [{ qty: 1, expiry: '' }], 'merge-batches');
+  updateMergeTotal();
+  openModal('merge-modal');
+}
+
+function updateMergeTotal() {
+  const total = batchSum(readBatchRows('merge-batches').filter(b => b.qty > 0));
+  document.getElementById('merge-total').textContent = total;
+}
+
+function confirmMerge() {
+  const group = mergeGroupIds.map(id => inventory.find(i => i.id === id)).filter(i => i && !i.deletedAt);
+  const first = group[0];
+  if (!first || group.length < 2) { closeModal('merge-modal'); toast('Einträge haben sich geändert', 'error'); renderInventoryList(); return; }
+  const rows = readBatchRows('merge-batches').filter(b => b.qty > 0);
+  if (rows.length === 0) { toast('Bitte mindestens eine Menge größer 0 angeben', 'error'); return; }
+  closeModal('merge-modal');
   // Ein Stempel fuer alles, damit Zusammenfuehrung und Loeschungen gemeinsam gewinnen
   const stamp = winningStamp();
   const prev = getBatches(first);
   const from = first.quantity;
-  setBatches(first, all);
+  setBatches(first, rows);
   recordQuantityChange(first, from, first.quantity, stamp, prev);
   first.updatedAt = stamp;
   group.slice(1).forEach(i => markDeleted(i.id, stamp));
+  mergeGroupIds = [];
   saveToLocalStorage();
   renderInventoryList();
   const n = first.batches ? first.batches.length : 1;
