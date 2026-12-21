@@ -211,7 +211,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 
 <div class="top-fixed">
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.72</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.73</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
@@ -462,6 +462,208 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 
 <div class="toast-container" id="toast-container"></div>
 
+<!-- Laeuft als Web Worker: dotReader() startet den Text dieses Blocks -->
+<script id="dot-code">
+/* ── Punktschrift lesen ──
+   Tintenstrahldrucker setzen MHD-Angaben meist in 5x7-Punktschrift, an der
+   Tesseract scheitert (Punkte ohne Verbindung, eng stehende Ziffern).
+   readDotDate() vergleicht deshalb direkt mit den Punktmustern der Ziffern
+   und laesst nur gueltige Datumsmuster zu. Rein, ohne DOM testbar. */
+const DOT_DIGITS = [
+  '01110 10001 10001 10001 10001 10001 01110', '00100 01100 00100 00100 00100 00100 01110',
+  '01110 10001 00001 00010 00100 01000 11111', '01110 10001 00001 00110 00001 10001 01110',
+  '00010 00110 01010 10010 11111 00010 00010', '11111 10000 11110 00001 00001 10001 01110',
+  '00110 01000 10000 11110 10001 10001 01110', '11111 00001 00010 00100 01000 01000 01000',
+  '01110 10001 10001 01110 10001 10001 01110', '01110 10001 10001 01111 00001 00010 01100'];
+// Abweichende Formen einzelner Drucker: [Ziffer, Muster]
+const DOT_EXTRA = [[1, '00100 01100 10100 00100 00100 00100 00100'], [0, '01110 10001 10011 10101 11001 10001 01110'],
+  [7, '11111 00001 00001 00010 00010 00100 00100'], [6, '01110 10001 10000 11110 10001 10001 01110'],
+  [9, '01110 10001 10001 01111 00001 10001 01110']];
+const DOT_SEPS = ['00000 00000 00000 00000 00000 00000 00100', '00000 00000 00000 00000 00000 01100 01100',
+  '00000 00001 00010 00100 01000 10000 00000', '00000 00000 00000 11111 00000 00000 00000'];
+const DOT_CW = 12, DOT_CH = 16;   // Zelle: 6 Punktspalten x 8 Punktzeilen, je 2 Pixel
+
+function dotTemplate(pattern) {
+  const rows = pattern.split(' '), t = new Float32Array(DOT_CW * DOT_CH);
+  for (let y = 0; y < DOT_CH; y++) for (let x = 0; x < DOT_CW; x++) {
+    let v = 0;
+    rows.forEach((r, j) => { for (let i = 0; i < 5; i++) if (r[i] === '1') {
+      const dx = x + .5 - (2 * i + 2), dy = y + .5 - (2 * j + 2);
+      v += Math.exp(-(dx * dx + dy * dy) / 1.6);
+    } });
+    t[y * DOT_CW + x] = Math.min(1, v);
+  }
+  let m = 0, n = 0;
+  for (const v of t) m += v;
+  m /= t.length;
+  for (let i = 0; i < t.length; i++) { t[i] -= m; n += t[i] * t[i]; }
+  n = Math.sqrt(n);
+  for (let i = 0; i < t.length; i++) t[i] /= n;
+  return t;
+}
+const DOT_T = [...DOT_DIGITS.map((p, d) => [d, dotTemplate(p)]), ...DOT_EXTRA.map(([d, p]) => [d, dotTemplate(p)]),
+  ...DOT_SEPS.map(p => [10, dotTemplate(p)])];
+
+function integralImage(a, W, H) {
+  const I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++) {
+    s += a[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + s; } }
+  return I;
+}
+function boxBlur(a, W, H, r) {
+  const I = integralImage(a, W, H), o = new Float32Array(W * H), S = W + 1;
+  for (let y = 0; y < H; y++) { const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) { const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      o[y * W + x] = (I[y1 * S + x1] - I[y0 * S + x1] - I[y1 * S + x0] + I[y0 * S + x0]) / ((y1 - y0) * (x1 - x0)); } }
+  return o;
+}
+
+/* Tinte herausloesen: Der hellste Farbkanal laesst bunten Untergrund
+   verschwinden, uebrig bleibt, was dunkler als die Umgebung ist. */
+function inkMap(rgba, W, H, light) {
+  let g = new Float32Array(W * H);
+  for (let i = 0; i < g.length; i++) {
+    const r = rgba[i * 4], gr = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    g[i] = light ? 255 - Math.min(r, gr, b) : Math.max(r, gr, b);
+  }
+  g = boxBlur(g, W, H, 1);
+  const m = boxBlur(g, W, H, Math.round(W * .045)), o = new Float32Array(W * H);
+  for (let i = 0; i < o.length; i++) o[i] = Math.max(0, Math.min(1, (m[i] - g[i] - 20) / 30));
+  return o;
+}
+
+/* Bild drehen/scheren: Zeilen waagerecht, schraege Ziffern aufrecht. */
+function shearMap(a, W, H, slope, shear) {
+  const o = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = Math.round(x + shear * (y - H / 2)), v = Math.round(y + slope * (x - W / 2));
+    if (u >= 0 && v >= 0 && u < W && v < H) o[y * W + x] = a[v * W + u];
+  }
+  return o;
+}
+
+function rowProfile(a, W, H, x0, x1) {
+  const p = new Float32Array(H);
+  for (let y = 0; y < H; y++) for (let x = x0; x < x1; x++) p[y] += a[y * W + x];
+  return p;
+}
+
+function findDotBands(a, W, H) {
+  const bands = [];
+  for (const [f, t] of [[0, 1], [0, .5], [.25, .75], [.5, 1]]) {
+    const p = rowProfile(a, W, H, Math.round(f * W), Math.round(t * W));
+    for (const r of [4, 7]) {
+      const s = p.map((_, y) => { let v = 0, n = 0; for (let k = -r; k <= r; k++) if (y + k >= 0 && y + k < H) { v += p[y + k]; n++; } return v / n; });
+      const lim = Math.max(...s) * .18;
+      for (let y = 0; y < H; y++) if (s[y] > lim) {
+        let e = y; while (e < H && s[e] > lim) e++;
+        // Raender auf die echten Punktzeilen zurueckziehen
+        let a0 = y, a1 = e - 1; const l2 = Math.max(...p.subarray(y, e)) * .15;
+        while (a0 < a1 && p[a0] < l2) a0++;
+        while (a1 > a0 && p[a1] < l2) a1--;
+        const h = a1 - a0 + 1;
+        if (h > W * .03 && h < W * .22 && !bands.some(b => Math.abs(b[0] - a0) < 3 && Math.abs(b[1] - h) < 4)) bands.push([a0, h]);
+        y = e;
+      }
+    }
+  }
+  return bands.slice(0, 10);
+}
+
+/* Beste gueltige Datumslesung in einer Zeile bei fester Zeichenbreite. */
+function matchDotLine(I, W, H, top, h, pitch, years) {
+  // Zeile auf 7 Punktzeilen a 2 Pixel normieren, eine halbe Punktzeile Rand
+  const py = h / 13.4, px = pitch / DOT_CW, S = W + 1;
+  const n = Math.floor(W / px) + 2 * DOT_CW, img = new Float32Array(n * DOT_CH);
+  for (let y = 0; y < DOT_CH; y++) {
+    const y0 = Math.max(0, Math.min(H, Math.round(top + (y - 1.3) * py))), y1 = Math.max(0, Math.min(H, Math.round(top + (y - .3) * py)));
+    if (y1 <= y0) continue;
+    for (let x = 0; x < n; x++) {
+      const x0 = Math.max(0, Math.min(W, Math.round((x - DOT_CW) * px))), x1 = Math.max(0, Math.min(W, Math.round((x - DOT_CW + 1) * px)));
+      if (x1 > x0) img[y * n + x] = (I[y1 * S + x1] - I[y0 * S + x1] - I[y1 * S + x0] + I[y0 * S + x0]) / ((y1 - y0) * (x1 - x0));
+    }
+  }
+  const N = n - DOT_CW, sc = new Float32Array(N * 11).fill(-1), ink = new Float32Array(N), size = DOT_CW * DOT_CH;
+  for (let x = 0; x < N; x++) {
+    let s = 0, q = 0;
+    for (let y = 0; y < DOT_CH; y++) for (let i = 0; i < DOT_CW; i++) { const v = img[y * n + x + i]; s += v; q += v * v; }
+    ink[x] = s / size;
+    const sd = Math.sqrt(q - s * s / size);
+    if (sd < .4) continue;
+    for (const [d, t] of DOT_T) {
+      let c = 0;
+      for (let y = 0; y < DOT_CH; y++) { const o = y * n + x, r = y * DOT_CW; for (let i = 0; i < DOT_CW; i++) c += img[o + i] * t[r + i]; }
+      c /= sd;
+      if (c > sc[x * 11 + d]) sc[x * 11 + d] = c;
+    }
+  }
+  const at = (x, d) => { let b = -1; for (let k = -1; k <= 1; k++) if (x + k >= 0 && x + k < N) b = Math.max(b, sc[(x + k) * 11 + d]); return b; };
+  let best = null;
+  const num = (x, v) => [at(x, Math.floor(v / 10)), at(x + DOT_CW, v % 10)];
+  const pick = (x, list) => { // beste und zweitbeste Zahl an dieser Stelle
+    let a = [-9, 0], b = [-9, 0];
+    for (const v of list) { const c = num(x, v), s = c[0] + c[1]; if (s > a[0]) { b = a; a = [s, v, Math.min(...c)]; } else if (s > b[0]) b = [s, v]; }
+    return { s: a[0], v: a[1], min: a[2], gap: a[0] - b[0] };
+  };
+  const months = [1,2,3,4,5,6,7,8,9,10,11,12], days = Array.from({ length: 31 }, (_, i) => i + 1);
+  for (const sw of [DOT_CW, 8]) {
+    const so = sw === DOT_CW ? 0 : -2;   // schmales Trennzeichen
+    for (let x = 0; x < N; x++) {
+      const M = at(x, 0) > .35 || at(x, 1) > .35 || at(x, 2) > .35 || at(x, 3) > .35;
+      if (!M || at(x + 2 * DOT_CW + so, 10) < .45) continue;
+      if (x >= DOT_CW && ink[x - DOT_CW] > .06) continue;          // davor muss frei sein
+      const cand = [];
+      const x2 = x + 2 * DOT_CW + sw, x3 = x2 + 2 * DOT_CW + sw;
+      const m1 = pick(x, months), y1 = pick(x2 + 2 * DOT_CW, years);
+      // Ein Trennzeichen davor heisst: vorn fehlt der Tag, also kein Monat/Jahr
+      if (Math.max(at(x - DOT_CW, 10), at(x - DOT_CW - so - 2, 10), at(x - 8, 10)) < .5)
+        cand.push([[m1, { ...pick(x2, [20]), gap: 9 }, y1], x2 + 4 * DOT_CW, 6, at(x + 2 * DOT_CW + so, 10), y1.v, m1.v, null]);
+      if (at(x2 + 2 * DOT_CW + so, 10) > .45) {
+        const d2 = pick(x, days), m2 = pick(x2, months), s = Math.min(at(x + 2 * DOT_CW + so, 10), at(x2 + 2 * DOT_CW + so, 10));
+        const l = pick(x3 + 2 * DOT_CW, years), k = pick(x3, years);
+        cand.push([[d2, m2, { ...pick(x3, [20]), gap: 9 }, l], x3 + 4 * DOT_CW, 8, s, l.v, m2.v, d2.v]);
+        cand.push([[d2, m2, k], x3 + 2 * DOT_CW, 6, s, k.v, m2.v, d2.v]);
+      }
+      for (const [parts, end, cells, sep, y, m, d] of cand) {
+        if (end < N && ink[end] > .06) continue;                    // dahinter auch
+        if (d && d > new Date(2000 + y, m, 0).getDate()) continue;
+        const score = parts.reduce((t, p) => t + p.s, 0) / cells, min = Math.min(...parts.map(p => p.min)), gap = Math.min(...parts.map(p => p.gap));
+        if (score < .55 || score - min > .23) continue;            // eine Ziffer passt gar nicht
+        if (!best || score + cells * .005 > best.rank) best = { rank: score + cells * .005, score, min, gap, sep, y: 2000 + y, m, d };
+      }
+    }
+  }
+  return best;
+}
+
+function readDotDate(rgba, W, H, light) {
+  const ink = inkMap(rgba, W, H, light), Y = new Date().getFullYear() % 100;
+  const years = Array.from({ length: 11 }, (_, i) => Y - 2 + i);
+  let slope = 0, sharp = -1;
+  for (let s = -.08; s <= .081; s += .01) {
+    const p = rowProfile(shearMap(ink, W, H, s, 0), W, H, 0, W);
+    let v = 0; for (let y = 2; y < H; y++) v += (p[y] - p[y - 2]) ** 2;
+    if (v > sharp) { sharp = v; slope = s; }
+  }
+  let best = null;
+  const tryAt = (I, top, h, pitch, info) => {
+    const r = matchDotLine(I, W, H, top, h, pitch, years);
+    if (r && (!best || r.rank > best.rank)) best = { ...r, top, h, pitch, ...info };
+  };
+  const maps = {};
+  for (const shear of [-.1, 0, .1, .2]) {
+    const a = shearMap(ink, W, H, slope, shear), I = integralImage(a, W, H);
+    maps[shear] = I;
+    for (const [top, h] of findDotBands(a, W, H)) for (let k = .4; k < .95; k *= 1.045) tryAt(I, top, h, h * k, { shear });
+  }
+  if (!best) return null;
+  const b = best;
+  for (const ds of [-.05, 0, .05]) { const I = ds ? integralImage(shearMap(ink, W, H, slope, b.shear + ds), W, H) : maps[b.shear];
+    for (const dt of [-.06, 0, .06]) for (const dh of [.94, 1, 1.06]) for (const dp of [.98, 1, 1.02])
+      tryAt(I, b.top + dt * b.h, b.h * dh, b.pitch * dp, { shear: b.shear + ds }); }
+  return { ...best, slope };
+}
+</script>
 <script>
 /* ── State ── */
 let inventory = [];
@@ -1577,6 +1779,36 @@ function prepareDateImage(source, sx, sy, sw, sh, variant) {
   return c;
 }
 
+/* Punktschrift-Leser im Hintergrund, damit die Bedienung fluessig bleibt. */
+let dotWorker = null;
+function dotReader(rgba, W, H, light) {
+  if (!dotWorker) {
+    const code = document.getElementById('dot-code').textContent +
+      '\nonmessage = e => { let r = null; try { r = readDotDate(...e.data); } catch(err) {} postMessage(r); };';
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    dotWorker = new Worker(url);
+    URL.revokeObjectURL(url);
+  }
+  return new Promise((ok, fail) => {
+    dotWorker.onmessage = e => ok(e.data);
+    dotWorker.onerror = e => { dotWorker = null; fail(e); };
+    dotWorker.postMessage([rgba, W, H, light], [rgba.buffer]);
+  });
+}
+
+/* Liest ein Bild als Punktschrift; {date, exact, fixed} wie parseExpiryText. */
+async function readDotImage(source, sx, sy, sw, sh, light) {
+  const c = document.createElement('canvas');
+  c.width = 900; c.height = Math.round(900 * sh / sw);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const r = await dotReader(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, light);
+  if (!r || r.gap < .04) return null;      // zwei Ziffern fast gleich wahrscheinlich
+  const day = r.d || new Date(r.y, r.m, 0).getDate();
+  return { date: `${r.y}-${String(r.m).padStart(2,'0')}-${String(day).padStart(2,'0')}`, exact: !!r.d, fixed: true };
+}
+
 /* Sichtbaren Rahmen auf Videopixel umrechnen (object-fit: cover). */
 function dateFrameRect(video) {
   const v = video.getBoundingClientRect();
@@ -1619,45 +1851,49 @@ async function startDateScan(barcode) {
     return;
   }
 
-  status('Texterkennung wird geladen...');
+  status('Schritt 2 von 2: Haltbarkeitsdatum in den Rahmen halten');
+  // Zwei Leser laufen nebeneinander und stimmen gemeinsam ab: Tesseract fuer
+  // normalen Druck, readDotImage fuer Punktschrift. Faellt Tesseract aus
+  // (offline), arbeitet der Punktschrift-Leser allein weiter.
+  const votes = {};
+  const vote = (hit, needed) => {
+    if (!hit || !active()) return;
+    votes[hit.date] = (votes[hit.date] || 0) + 1;
+    const others = Math.max(0, ...Object.keys(votes).filter(k => k !== hit.date).map(k => votes[k]));
+    if (votes[hit.date] >= Math.max(needed, others + 2)) finishDateScan(hit.date);
+    else status(`Gelesen: ${formatDate(hit.date)} - bitte ruhig halten...`);
+  };
+  const loop = async (name, read) => {
+    for (let n = 0, errors = 0; active() && errors < 5; n++) {
+      try { if (video.videoWidth) await read(n); }
+      catch(e) { errors++; console.warn('Datums-Scan: ' + name, e); }
+      await new Promise(r => setTimeout(r, 120));
+    }
+  };
+  setTimeout(() => {
+    if (!Object.keys(votes).length) status('Noch nichts Sicheres erkannt. Näher heran, gerade halten, Spiegelungen vermeiden.');
+  }, 12000);
+
+  loop('Punktschrift', async n => {
+    // Jedes dritte Bild auf helle Schrift pruefen
+    const hit = await readDotImage(video, ...dateFrameRect(video), n % 3 === 2);
+    if (hit) vote(hit, hit.exact ? 2 : 3);
+  });
+
   let worker;
   try { worker = await getOcrWorker(); }
   catch(e) {
-    if (!active()) return;
     console.warn('Datums-Scan: OCR', e);
-    toast('Texterkennung nicht verfügbar - bitte Datum eintippen', 'error');
-    finishDateScan('');
+    if (active()) toast('Texterkennung nicht ladbar - nur Punktschrift wird gelesen', 'error');
     return;
   }
-
-  status('Schritt 2 von 2: Haltbarkeitsdatum in den Rahmen halten');
-  const votes = {};
-  const started = Date.now();
-  let hinted = false;
-  for (let n = 0; active(); n++) {
-    try {
-      if (video.videoWidth) {
-        const image = prepareDateImage(video, ...dateFrameRect(video), DATE_VARIANTS[n % DATE_VARIANTS.length]);
-        const { data } = await worker.recognize(image);
-        if (!active()) return;
-        const hit = parseExpiryText(data.text);
-        // Monat/Jahr ohne Tag ist leicht ein Zufallstreffer: nur bei klarem Text
-        if (hit && data.confidence >= (hit.exact ? 35 : 65)) {
-          votes[hit.date] = (votes[hit.date] || 0) + 1;
-          // Erst mehrere gleiche Lesungen zaehlen; ohne Tag strenger, weil
-          // dann auch ein halb gelesenes Datum dahinterstecken kann.
-          const others = Math.max(0, ...Object.keys(votes).filter(k => k !== hit.date).map(k => votes[k]));
-          if (votes[hit.date] >= Math.max(!hit.exact ? 4 : hit.fixed ? 3 : 2, others + 2)) { finishDateScan(hit.date); return; }
-          status(`Gelesen: ${formatDate(hit.date)} - bitte ruhig halten...`);
-        }
-      }
-    } catch(e) { console.warn('Datums-Scan: Lesefehler', e); }
-    if (!hinted && Date.now() - started > 12000) {
-      hinted = true;
-      status('Noch nichts Sicheres erkannt. Näher heran, gerade halten, Spiegelungen vermeiden.');
-    }
-    await new Promise(r => setTimeout(r, 120));
-  }
+  loop('Tesseract', async n => {
+    const image = prepareDateImage(video, ...dateFrameRect(video), DATE_VARIANTS[n % DATE_VARIANTS.length]);
+    const { data } = await worker.recognize(image);
+    const hit = parseExpiryText(data.text);
+    // Monat/Jahr ohne Tag ist leicht ein Zufallstreffer: nur bei klarem Text
+    if (hit && data.confidence >= (hit.exact ? 35 : 65)) vote(hit, !hit.exact ? 4 : hit.fixed ? 3 : 2);
+  });
 }
 
 function toggleDateTorch() {
