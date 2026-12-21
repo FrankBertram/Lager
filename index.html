@@ -144,6 +144,15 @@ transition:transform .25s ease-out;padding:20px 16px env(safe-area-inset-bottom)
 #scanner-container{position:fixed;inset:0;z-index:300;background:#000;display:none}
 #scanner-container.active{display:flex;flex-direction:column}
 #scanner-container video{width:100%;flex:1;object-fit:cover}
+/* Datums-Scan: Rahmen = der Ausschnitt, der gelesen wird */
+#date-scanner{position:fixed;inset:0;z-index:300;background:#000;display:none}
+#date-scanner.active{display:block}
+#date-scanner video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#date-frame{position:absolute;left:50%;top:36%;width:min(86%,520px);aspect-ratio:3.4;transform:translate(-50%,-50%);
+border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.5)}
+#date-overlay{position:absolute;bottom:0;left:0;right:0;padding:20px;display:flex;flex-direction:column;align-items:center;gap:10px}
+#date-overlay button{width:80%;max-width:300px}
+#date-status{color:#fff;font-weight:600;text-align:center}
 #scanner-overlay{position:absolute;bottom:0;left:0;right:0;padding:20px;
 background:linear-gradient(transparent,rgba(0,0,0,.7));display:flex;flex-direction:column;
 align-items:center;gap:12px}
@@ -202,13 +211,14 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 
 <div class="top-fixed">
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.71</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.72</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
 <div class="toolbar">
   <button class="btn-success" onclick="openProductForm()">➕ Neues Produkt</button>
   <button class="btn-primary" onclick="startScanner()" aria-label="Barcode scannen und anlegen"><svg width="24" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3h3M3 3v3M21 3h-3M21 3v3M3 21h3M3 21v-3M21 21h-3M21 21v-3"/><path stroke-width="2.5" d="M7 7v10M10 7v10M14 7v10M17 7v10"/></svg> Scannen</button>
+  <button class="btn-primary" onclick="startScanner('date')" aria-label="Barcode und Haltbarkeitsdatum scannen">📅 Scan + Datum</button>
 </div>
 <input type="file" id="import-input" accept=".json" onchange="importJsonFile(event)">
 
@@ -249,6 +259,16 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 <div class="inventory-list" id="inventory-list"></div>
 
 <!-- Scanner -->
+<div id="date-scanner">
+  <video id="date-video" playsinline muted autoplay></video>
+  <div id="date-frame"></div>
+  <div id="date-overlay">
+    <div id="date-status" role="status"></div>
+    <button class="btn-outline" id="date-torch" style="display:none" onclick="toggleDateTorch()">🔦 Licht</button>
+    <button class="btn-primary" onclick="finishDateScan('')">Ohne Datum weiter</button>
+    <button class="btn-danger" onclick="stopDateScan()">Abbrechen</button>
+  </div>
+</div>
 <div id="scanner-container">
   <div id="scanner-viewport"></div>
   <div id="scanner-overlay">
@@ -1331,11 +1351,13 @@ async function lookupBarcode() {
 /* ── Scanner ── */
 function startScanner(mode) {
   scannerSearchMode = (mode === 'search');
+  // Texterkennung schon waehrend des Barcode-Scans laden, spart Wartezeit
+  if (mode === 'date') getOcrWorker().catch(() => {});
   const container = document.getElementById('scanner-container');
   container.classList.add('active');
   document.getElementById('scan-status').textContent = scannerSearchMode
     ? 'Barcode zum Suchen vor die Kamera halten...'
-    : 'Barcode vor die Kamera halten...';
+    : (mode === 'date' ? 'Schritt 1 von 2: Barcode vor die Kamera halten...' : 'Barcode vor die Kamera halten...');
   scannerRunning = true;
 
   Quagga.init({
@@ -1394,6 +1416,8 @@ function startScanner(mode) {
       stopScanner();
       if (wasSearch) {
         handleSearchScanned(code);
+      } else if (mode === 'date') {
+        startDateScan(code);
       } else {
         handleScannedBarcode(code);
       }
@@ -1421,6 +1445,244 @@ function stopScanner() {
   canvases.forEach(c => c.remove());
 }
 
+/* ── Haltbarkeitsdatum per Kamera lesen ──
+   Tesseract.js laeuft komplett im Browser, Bilder verlassen das Geraet
+   nicht. Geladen wird erst bei Bedarf (einige MB, danach im Cache). */
+const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+let ocrWorkerPromise = null;
+let dateScanRun = 0;      // laufende Nummer; Abbruch = hochzaehlen
+let dateScanBarcode = '';
+let dateScanStream = null;
+let dateTorchOn = false;
+let scannedExpiry = '';   // zuletzt gelesenes Datum, fuer "Neuen Eintrag anlegen"
+
+function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = (async () => {
+      if (!window.Tesseract) {
+        await new Promise((ok, fail) => {
+          const el = document.createElement('script');
+          el.src = TESSERACT_URL;
+          el.onload = ok;
+          el.onerror = () => { el.remove(); fail(new Error('Texterkennung nicht ladbar')); };
+          document.head.appendChild(el);
+        });
+      }
+      const worker = await Tesseract.createWorker('eng');
+      await worker.setParameters({ tessedit_pageseg_mode: '6' });
+      return worker;
+    })();
+    // Nach einem Fehler (z. B. offline) beim naechsten Mal neu versuchen
+    ocrWorkerPromise.catch(() => { ocrWorkerPromise = null; });
+  }
+  return ocrWorkerPromise;
+}
+
+const MONTH_NAMES = { JAN:1, FEB:2, MAR:3, MRZ:3, 'MÄR':3, APR:4, MAI:5, MAY:5, JUN:6, JUL:7,
+  AUG:8, SEP:9, OKT:10, OCT:10, NOV:11, DEZ:12, DEC:12 };
+
+/* Haltbarkeitsdatum aus erkanntem Text ziehen: {date, exact, fixed} oder null.
+   exact = Tag war angegeben; sonst gilt der letzte Tag des Monats.
+   Stehen mehrere Daten da (Herstellung + Ablauf), gilt das spaeteste. */
+function parseExpiryText(text) {
+  // Typische Verwechslungen nur in Zeichenfolgen korrigieren, die ueberwiegend Ziffern sind
+  const t = (text || '').toUpperCase().replace(/[0-9OQIL|.,\/-]{4,}/g, m =>
+    (m.match(/[0-9]/g) || []).length >= 3 ? m.replace(/[OQ]/g, '0').replace(/[IL|]/g, '1') : m);
+  const thisYear = new Date().getFullYear();
+  const found = [];
+  // Durchgestrichene Nullen werden oft als 8, 6 oder 9 gelesen. Korrigiert
+  // wird nur, was sonst unmoeglich waere (Monat 88 -> 08, Tag 95 -> 05).
+  const zero = v => v.replace(/^[689]/, '0');
+  const add = (y, m, d) => {
+    let fixed = false;
+    if (d !== undefined) {
+      if (Number(m) > 12 && zero(m) !== m) { m = zero(m); fixed = true; }
+      if (Number(d) > 31 && zero(d) !== d) { d = zero(d); fixed = true; }
+      if (/^2[689]\d\d$/.test(y)) { y = '20' + y.slice(2); fixed = true; }
+    }
+    y = Number(y); m = Number(m);
+    if (y < 100) y += 2000;
+    if (y < thisYear - 2 || y > thisYear + 8 || m < 1 || m > 12) return false;
+    const last = new Date(y, m, 0).getDate();
+    const day = d === undefined ? last : Number(d);
+    if (day < 1 || day > last) return false;
+    found.push({ date: `${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`, exact: d !== undefined, fixed });
+    return true;
+  };
+  const S = '\\s?[.,\\/-]\\s?';          // echtes Trennzeichen
+  const L = '[.,\\/\\-\\s]{1,3}';         // lose: Punkte gehen beim Lesen oft verloren
+  const Y = '(2[0689]\\d{2}|\\d{2})(?!\\d)';
+  const names = Object.keys(MONTH_NAMES).join('|');
+  // Jeder Treffer wird aus dem Text genommen, damit der Rest eines
+  // vollen Datums nicht noch einmal als Monat/Jahr gelesen wird.
+  let rest = t;
+  const take = (src, fn) => {
+    rest = rest.replace(new RegExp('(^|[^0-9])' + src, 'g'), (m, pre, ...g) => fn(g) ? pre + ' # ' : m);
+  };
+  take('(20\\d{2})' + S + '(\\d{2})' + S + '(\\d{2})(?!\\d)', g => add(g[0], g[1], g[2]));
+  take('(\\d{2})' + S + '(\\d{2})' + S + Y, g => add(g[2], g[1], g[0]));
+  if (!found.length) take('(\\d{2})' + L + '(\\d{2})' + L + Y, g => add(g[2], g[1], g[0]));
+  take('(\\d{2})[\\s.\\/-]*(' + names + ')[A-Z]*[\\s.\\/-]*' + Y, g => add(g[2], MONTH_NAMES[g[1]], g[0]));
+  if (!found.length) {
+    rest = rest.replace(new RegExp('(^|[^A-Z])(' + names + ')[A-Z]*[\\s.\\/-]*' + Y, 'g'),
+      (m, pre, n, y) => add(y, MONTH_NAMES[n]) ? pre + ' # ' : m);
+    // Nur Monat/Jahr: echtes Trennzeichen verlangen, sonst greifen Chargennummern
+    // und kein Trennzeichen davor, sonst wuerde "1.12.2027" zum Monatsende.
+    rest = rest.replace(new RegExp('(^|[^0-9.,\\/-])(\\d{2})\\s?[.\\/-]\\s?' + Y + '(?!\\s?[.,\\/-]\\s?\\d)', 'g'),
+      (m, pre, mo, y) => add(y, mo) ? pre + ' # ' : m);
+  }
+  if (!found.length) return null;
+  return found.sort((a, b) => b.date.localeCompare(a.date))[0];
+}
+
+/* Rahmenausschnitt des Videos als Graustufenbild mit gespreiztem Kontrast.
+   blur = Zwischenbreite in Pixeln: Verkleinern und wieder Vergroessern
+   verbindet die Punkte von Punktmatrix-Druck (0 = aus). Welche Staerke
+   passt, haengt vom Abstand ab, deshalb wechselt DATE_VARIANTS je Bild. */
+const DATE_VARIANTS = [{ blur: 0 }, { blur: 130 }, { blur: 100 }, { blur: 0, invert: true }, { blur: 200 }];
+
+function prepareDateImage(source, sx, sy, sw, sh, variant) {
+  const W = 900, H = Math.max(1, Math.round(W * sh / sw));
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (variant.blur) {
+    const small = document.createElement('canvas');
+    small.width = variant.blur; small.height = Math.max(1, Math.round(variant.blur * sh / sw));
+    const sctx = small.getContext('2d');
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(source, sx, sy, sw, sh, 0, 0, small.width, small.height);
+    ctx.drawImage(small, 0, 0, W, H);
+  } else {
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, W, H);
+  }
+  const img = ctx.getImageData(0, 0, W, H), d = img.data;
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    const g = (d[i] * 77 + d[i+1] * 150 + d[i+2] * 29) >> 8;
+    d[i] = g; hist[g]++;
+  }
+  const cut = W * H * 0.02;
+  let lo = 0, hi = 255, n = 0;
+  while (lo < 255 && (n += hist[lo]) < cut) lo++;
+  n = 0;
+  while (hi > 0 && (n += hist[hi]) < cut) hi--;
+  const span = Math.max(1, hi - lo);
+  for (let i = 0; i < d.length; i += 4) {
+    let g = Math.max(0, Math.min(255, (d[i] - lo) * 255 / span));
+    if (variant.invert) g = 255 - g;
+    d[i] = d[i+1] = d[i+2] = g;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+/* Sichtbaren Rahmen auf Videopixel umrechnen (object-fit: cover). */
+function dateFrameRect(video) {
+  const v = video.getBoundingClientRect();
+  const f = document.getElementById('date-frame').getBoundingClientRect();
+  const scale = Math.max(v.width / video.videoWidth, v.height / video.videoHeight);
+  const offX = (video.videoWidth * scale - v.width) / 2;
+  const offY = (video.videoHeight * scale - v.height) / 2;
+  return [(f.left - v.left + offX) / scale, (f.top - v.top + offY) / scale, f.width / scale, f.height / scale];
+}
+
+async function startDateScan(barcode) {
+  const run = ++dateScanRun;
+  const active = () => run === dateScanRun;
+  const status = msg => { if (active()) document.getElementById('date-status').textContent = msg; };
+  dateScanBarcode = barcode;
+  document.getElementById('date-torch').style.display = 'none';
+  document.getElementById('date-scanner').classList.add('active');
+  status('Barcode erkannt. Kamera startet...');
+
+  const video = document.getElementById('date-video');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+    if (!active()) { stream.getTracks().forEach(t => t.stop()); return; }
+    dateScanStream = stream;
+    video.srcObject = stream;
+    const track = stream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (caps.torch) document.getElementById('date-torch').style.display = '';
+    if ((caps.focusMode || []).includes('continuous')) {
+      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    }
+    await video.play();
+  } catch(e) {
+    if (!active()) return;
+    console.warn('Datums-Scan: Kamera', e);
+    toast('Kamera-Zugriff fehlgeschlagen', 'error');
+    finishDateScan('');
+    return;
+  }
+
+  status('Texterkennung wird geladen...');
+  let worker;
+  try { worker = await getOcrWorker(); }
+  catch(e) {
+    if (!active()) return;
+    console.warn('Datums-Scan: OCR', e);
+    toast('Texterkennung nicht verfügbar - bitte Datum eintippen', 'error');
+    finishDateScan('');
+    return;
+  }
+
+  status('Schritt 2 von 2: Haltbarkeitsdatum in den Rahmen halten');
+  const votes = {};
+  const started = Date.now();
+  let hinted = false;
+  for (let n = 0; active(); n++) {
+    try {
+      if (video.videoWidth) {
+        const image = prepareDateImage(video, ...dateFrameRect(video), DATE_VARIANTS[n % DATE_VARIANTS.length]);
+        const { data } = await worker.recognize(image);
+        if (!active()) return;
+        const hit = parseExpiryText(data.text);
+        // Monat/Jahr ohne Tag ist leicht ein Zufallstreffer: nur bei klarem Text
+        if (hit && data.confidence >= (hit.exact ? 35 : 65)) {
+          votes[hit.date] = (votes[hit.date] || 0) + 1;
+          // Erst mehrere gleiche Lesungen zaehlen; ohne Tag strenger, weil
+          // dann auch ein halb gelesenes Datum dahinterstecken kann.
+          const others = Math.max(0, ...Object.keys(votes).filter(k => k !== hit.date).map(k => votes[k]));
+          if (votes[hit.date] >= Math.max(!hit.exact ? 4 : hit.fixed ? 3 : 2, others + 2)) { finishDateScan(hit.date); return; }
+          status(`Gelesen: ${formatDate(hit.date)} - bitte ruhig halten...`);
+        }
+      }
+    } catch(e) { console.warn('Datums-Scan: Lesefehler', e); }
+    if (!hinted && Date.now() - started > 12000) {
+      hinted = true;
+      status('Noch nichts Sicheres erkannt. Näher heran, gerade halten, Spiegelungen vermeiden.');
+    }
+    await new Promise(r => setTimeout(r, 120));
+  }
+}
+
+function toggleDateTorch() {
+  const track = dateScanStream && dateScanStream.getVideoTracks()[0];
+  if (!track) return;
+  dateTorchOn = !dateTorchOn;
+  track.applyConstraints({ advanced: [{ torch: dateTorchOn }] }).catch(() => toast('Licht nicht verfügbar', 'error'));
+}
+
+function stopDateScan() {
+  dateScanRun++;
+  dateTorchOn = false;
+  if (dateScanStream) { dateScanStream.getTracks().forEach(t => t.stop()); dateScanStream = null; }
+  document.getElementById('date-video').srcObject = null;
+  document.getElementById('date-scanner').classList.remove('active');
+}
+
+/* Weiter ins Formular - gespeichert wird erst dort, nach Kontrolle. */
+function finishDateScan(date) {
+  const barcode = dateScanBarcode;
+  stopDateScan();
+  if (date) toast(`Datum erkannt: ${formatDate(date)} - bitte prüfen`, 'success');
+  handleScannedBarcode(barcode, date);
+}
+
 function handleSearchScanned(code) {
   const input = document.getElementById('search-input');
   input.value = '📷 ' + code;
@@ -1434,7 +1696,8 @@ function handleSearchScanned(code) {
   }
 }
 
-async function handleScannedBarcode(barcode) {
+async function handleScannedBarcode(barcode, expiry) {
+  scannedExpiry = expiry || '';
   const existing = activeItems().find(i => i.barcode === barcode);
   if (existing) {
     duplicateBarcode = barcode;
@@ -1445,13 +1708,13 @@ async function handleScannedBarcode(barcode) {
     document.getElementById('dup-qty').value = 1;
     // Vorschlag: spaetestes vorhandenes Datum - unveraendert uebernommen landet die Menge dort
     const dated = getBatches(existing).filter(b => b.expiry);
-    document.getElementById('dup-expiry').value = dated.length ? dated[dated.length - 1].expiry : '';
+    document.getElementById('dup-expiry').value = scannedExpiry || (dated.length ? dated[dated.length - 1].expiry : '');
     openModal('dup-modal');
     return;
   }
   toast('Suche Produktdaten...', 'info');
   const offData = await fetchProductByBarcode(barcode);
-  const formData = { barcode };
+  const formData = { barcode, expiry: expiry || '' };
   if (offData) {
     Object.assign(formData, offData);
     toast('Produktdaten gefunden!', 'success');
@@ -1459,7 +1722,7 @@ async function handleScannedBarcode(barcode) {
     toast('Kein Treffer - bitte manuell eingeben', 'info');
   }
   openProductForm(formData);
-  if (offData) {
+  if (offData && !expiry) {
     setTimeout(() => { const el = document.getElementById('f-expiry'); el.scrollIntoView({block:'center'}); el.focus(); el.click(); }, 500);
   }
 }
@@ -1487,7 +1750,7 @@ async function dupAction(action) {
   } else if (action === 'new') {
     toast('Suche Produktdaten...', 'info');
     const offData = await fetchProductByBarcode(duplicateBarcode);
-    const formData = { barcode: duplicateBarcode };
+    const formData = { barcode: duplicateBarcode, expiry: scannedExpiry };
     if (offData) Object.assign(formData, offData);
     openProductForm(formData);
   }
