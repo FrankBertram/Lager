@@ -152,6 +152,7 @@ transition:transform .25s ease-out;padding:20px 16px env(safe-area-inset-bottom)
 border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.5)}
 #date-overlay{position:absolute;bottom:0;left:0;right:0;padding:20px;display:flex;flex-direction:column;align-items:center;gap:10px}
 #date-overlay button{width:80%;max-width:300px}
+#date-suggest button{font-size:1.05rem}
 #date-status{color:#fff;font-weight:600;text-align:center}
 #scanner-overlay{position:absolute;bottom:0;left:0;right:0;padding:20px;
 background:linear-gradient(transparent,rgba(0,0,0,.7));display:flex;flex-direction:column;
@@ -211,7 +212,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
 
 <div class="top-fixed">
 <div class="header" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px">
-  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.73</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
+  <h1 style="font-size:1.1rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Haushaltslager <span id="version-tap" onclick="tapVersion()" style="cursor:pointer">V1.74</span> <span id="item-count"></span> <span id="sync-status" onclick="syncNow()" title="Jetzt abgleichen"></span></h1>
   <button class="header-btn" onclick="openMenu()" title="Menue" aria-label="Menue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </div>
 
@@ -264,6 +265,7 @@ background:var(--primary);color:#fff;display:flex;align-items:center;justify-con
   <div id="date-frame"></div>
   <div id="date-overlay">
     <div id="date-status" role="status"></div>
+    <div id="date-suggest" style="display:contents"></div>
     <button class="btn-outline" id="date-torch" style="display:none" onclick="toggleDateTorch()">🔦 Licht</button>
     <button class="btn-primary" onclick="finishDateScan('')">Ohne Datum weiter</button>
     <button class="btn-danger" onclick="stopDateScan()">Abbrechen</button>
@@ -1804,9 +1806,10 @@ async function readDotImage(source, sx, sy, sw, sh, light) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, c.width, c.height);
   const r = await dotReader(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, light);
-  if (!r || r.gap < .04) return null;      // zwei Ziffern fast gleich wahrscheinlich
+  if (!r) return null;
   const day = r.d || new Date(r.y, r.m, 0).getDate();
-  return { date: `${r.y}-${String(r.m).padStart(2,'0')}-${String(day).padStart(2,'0')}`, exact: !!r.d, fixed: true };
+  // weak: zwei Ziffern fast gleich wahrscheinlich - nur Vorschlag, keine Stimme
+  return { date: `${r.y}-${String(r.m).padStart(2,'0')}-${String(day).padStart(2,'0')}`, exact: !!r.d, fixed: true, weak: r.gap < .04 };
 }
 
 /* Sichtbaren Rahmen auf Videopixel umrechnen (object-fit: cover). */
@@ -1856,8 +1859,25 @@ async function startDateScan(barcode) {
   // normalen Druck, readDotImage fuer Punktschrift. Faellt Tesseract aus
   // (offline), arbeitet der Punktschrift-Leser allein weiter.
   const votes = {};
+  // Alles Gelesene - auch Unsicheres - landet als Vorschlag zum Antippen,
+  // falls die automatische Uebernahme nicht greift.
+  const seen = {};
+  let shown = '';
+  const suggest = (hit, weight) => {
+    seen[hit.date] = (seen[hit.date] || 0) + weight;
+    const top = Object.keys(seen).sort((a, b) => seen[b] - seen[a]).slice(0, 2);
+    if (top.join() === shown) return;
+    shown = top.join();
+    document.getElementById('date-suggest').innerHTML = top.map(d =>
+      `<button class="btn-success" onclick="finishDateScan('${d}')">✓ ${formatDate(d)} übernehmen</button>`).join('');
+  };
   const vote = (hit, needed) => {
     if (!hit || !active()) return;
+    suggest(hit, hit.weak ? .5 : 1);
+    if (hit.weak) {
+      if (!Object.keys(votes).length) status('Noch nicht ganz sicher - Vorschlag antippen oder ruhig weiter halten');
+      return;
+    }
     votes[hit.date] = (votes[hit.date] || 0) + 1;
     const others = Math.max(0, ...Object.keys(votes).filter(k => k !== hit.date).map(k => votes[k]));
     if (votes[hit.date] >= Math.max(needed, others + 2)) finishDateScan(hit.date);
@@ -1871,13 +1891,13 @@ async function startDateScan(barcode) {
     }
   };
   setTimeout(() => {
-    if (!Object.keys(votes).length) status('Noch nichts Sicheres erkannt. Näher heran, gerade halten, Spiegelungen vermeiden.');
+    if (!Object.keys(seen).length && active()) status('Noch nichts Sicheres erkannt. Näher heran, gerade halten, Spiegelungen vermeiden.');
   }, 12000);
 
   loop('Punktschrift', async n => {
     // Jedes dritte Bild auf helle Schrift pruefen
     const hit = await readDotImage(video, ...dateFrameRect(video), n % 3 === 2);
-    if (hit) vote(hit, hit.exact ? 2 : 3);
+    vote(hit, hit && hit.exact ? 2 : 3);
   });
 
   let worker;
@@ -1892,7 +1912,8 @@ async function startDateScan(barcode) {
     const { data } = await worker.recognize(image);
     const hit = parseExpiryText(data.text);
     // Monat/Jahr ohne Tag ist leicht ein Zufallstreffer: nur bei klarem Text
-    if (hit && data.confidence >= (hit.exact ? 35 : 65)) vote(hit, !hit.exact ? 4 : hit.fixed ? 3 : 2);
+    if (hit && data.confidence < (hit.exact ? 35 : 65)) hit.weak = true;
+    vote(hit, hit && !hit.exact ? 4 : hit && hit.fixed ? 3 : 2);
   });
 }
 
@@ -1905,6 +1926,7 @@ function toggleDateTorch() {
 
 function stopDateScan() {
   dateScanRun++;
+  document.getElementById('date-suggest').innerHTML = '';
   dateTorchOn = false;
   if (dateScanStream) { dateScanStream.getTracks().forEach(t => t.stop()); dateScanStream = null; }
   document.getElementById('date-video').srcObject = null;
